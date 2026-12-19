@@ -57,7 +57,7 @@ if not exist ".gitignore" (
     goto :fail
 )
 
-for %%F in (node_modules .next data storage .env.local .env) do (
+for %%F in (node_modules/ .next/ data/ storage/ .env.local .env) do (
     git check-ignore -q "%%F"
     if errorlevel 1 (
         echo [ERROR] "%%F" no esta siendo ignorado por .gitignore.
@@ -107,7 +107,7 @@ if errorlevel 1 (
     goto :fail
 )
 
-for /f "delims=" %%E in ('git ls-files --cached -- ".env*"') do (
+for /f "delims=" %%E in ('git ls-files --cached -- ":(glob,icase)**/.env*"') do (
     if /i not "%%E"==".env.example" if /i not "%%E"=="discord-bot/.env.example" (
         echo [ERROR] Archivo privado detectado en el commit: %%E
         echo         Subida cancelada. Revisa .gitignore.

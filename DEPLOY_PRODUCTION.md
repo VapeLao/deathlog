@@ -12,6 +12,7 @@ npm run secrets:generate
 1. Create a PostgreSQL database on [Neon](https://neon.tech) or [Supabase](https://supabase.com).
 2. Enable automatic daily backups.
 3. Copy the pooled connection string into `DATABASE_URL` in Vercel.
+4. Copy the provider's CA certificate (PEM, or base64-encoded PEM) into `DATABASE_CA_CERT`. Production TLS is fail-closed and refuses to connect to PostgreSQL without it.
 *(All tables and columns migrate automatically on first boot.)*
 
 ## 3. Cloud Media Storage (Cloudflare R2)

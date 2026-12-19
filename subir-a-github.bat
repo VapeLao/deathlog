@@ -177,7 +177,7 @@ echo   Para desplegar:
 echo   - Vercel: https://vercel.com/new  e importa el repo VapeLao/deathlog
 echo   - Render: https://dashboard.render.com  New + Blueprint  y elige el repo
 echo   En ambos casos configura las variables de entorno de .env.example
-echo   como minimo: DATABASE_URL, DEATHLOG_API_URL, SESSION_SECRET, ANALYTICS_SALT y FOUNDER_USERNAMES.
+echo   como minimo: DATABASE_URL, DATABASE_CA_CERT, DEATHLOG_API_URL, SESSION_SECRET, ANALYTICS_SALT y FOUNDER_USERNAMES.
 echo.
 pause
 exit /b 0

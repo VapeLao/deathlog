@@ -1,0 +1,19 @@
+{
+  "name": "deathlog-discord-bot",
+  "version": "2.0.0",
+  "description": "Official DEATHLOG.LOL Discord Bot — Live presence, Spotify, server membership enforcement & badge sync",
+  "type": "module",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "dev": "node --watch src/index.js",
+    "test": "node --test tests/bot.test.mjs"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "dependencies": {
+    "discord.js": "^14.16.3",
+    "dotenv": "^16.4.7"
+  }
+}

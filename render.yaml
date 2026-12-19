@@ -1,0 +1,31 @@
+# Render Blueprint para DEATHLOG
+# https://render.com/docs/blueprint-spec
+# En Render: New + -> Blueprint -> elige el repo VapeLao/deathlog.
+# Render pedira los valores de las variables marcadas con sync: false.
+services:
+  - type: web
+    name: deathlog
+    runtime: node
+    plan: free
+    region: oregon
+    branch: main
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npm run start
+    healthCheckPath: /
+    autoDeployTrigger: commit
+    envVars:
+      - key: NODE_VERSION
+        value: 22.13.0
+      - key: DATABASE_URL
+        sync: false
+      - key: DEATHLOG_API_URL
+        sync: false
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: ANALYTICS_SALT
+        generateValue: true
+      - key: FOUNDER_USERNAMES
+        sync: false
+      # Las integraciones opcionales (Discord, Google, Stripe, PayPal, R2,
+      # Upstash, Resend, etc.) se agregan en Render -> Environment usando
+      # los nombres de .env.example.

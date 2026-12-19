@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="staffGrad" x1="12" y1="6" x2="52" y2="58" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="100%" stop-color="#A1A1AA" />
+    </linearGradient>
+  </defs>
+  <path d="M32 5L53 13V30.5C53 44.6 43.9 55.6 32 59.5C20.1 55.6 11 44.6 11 30.5V13L32 5Z" fill="url(#staffGrad)"/>
+  <path d="M32 19L35.4 26.8L43.8 27.6L37.4 33.2L39.3 41.4L32 37L24.7 41.4L26.6 33.2L20.2 27.6L28.6 26.8L32 19Z" fill="#09090B"/>
+</svg>

@@ -676,34 +676,71 @@ textarea.dl-glass-btn:focus {
 .dl-sidebar-resize {
   position: absolute;
   z-index: 20;
-  inset: 0 auto 0 -5px;
-  width: 10px;
+  inset: 0 auto 0 -6px;
+  width: 14px;
   cursor: ew-resize;
   touch-action: none;
+  outline: none;
 }
 
 .dl-sidebar-resize::before {
   content: "";
   position: absolute;
-  inset: 50% auto auto 4px;
-  width: 2px;
-  height: 24px;
-  border-radius: 2px;
-  background: rgba(255, 255, 255, 0.32);
-  transform: translateY(-50%);
+  top: 50%;
+  left: 5px;
+  width: 4px;
+  height: 34px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.24);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    0 2px 8px rgba(0, 0, 0, 0.5);
+  transform: translateY(-50%) scale(1);
+  transition:
+    height 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    width 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    left 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 200ms ease,
+    border-color 200ms ease,
+    box-shadow 240ms ease,
+    transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.dl-sidebar-resize::after {
-  content: "";
-  position: absolute;
-  inset: 0 auto 0 4px;
-  width: 2px;
+.dl-sidebar-resize:hover::before,
+.dl-sidebar-resize:focus-visible::before {
+  left: 4px;
+  width: 5px;
+  height: 52px;
+  background: rgba(255, 255, 255, 0.72);
+  border-color: rgba(255, 255, 255, 0.5);
+  box-shadow:
+    0 0 14px rgba(255, 255, 255, 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.75);
+  transform: translateY(-50%) scale(1.04);
 }
 
-.dl-sidebar-resize:hover::after,
-.dl-sidebar-resize:active::after,
-.dl-sidebar-resize:focus-visible::after {
-  background: rgba(255, 255, 255, 0.65);
+.dl-sidebar-resize:active::before {
+  left: 4px;
+  width: 5px;
+  height: 62px;
+  background: #ffffff;
+  border-color: #ffffff;
+  box-shadow:
+    0 0 18px rgba(255, 255, 255, 0.45),
+    inset 0 1px 0 #ffffff;
+  transform: translateY(-50%) scale(1.08);
+}
+
+.dl-no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.dl-no-scrollbar::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
 }
 
 .dl-iface [data-background-selected] {
@@ -1604,18 +1641,33 @@ a.dl-studio-subcard:active {
 
 /* Card motion (individual transform properties compose with 3D tilt transform) */
 @keyframes dl-card-float {
-  0%, 100% { translate: var(--dl-card-rest-x, 0px) var(--dl-card-rest-y, 0px); }
-  50% { translate: var(--dl-card-rest-x, 0px) calc(var(--dl-card-rest-y, 0px) - 6px); }
+  0%, 100% {
+    translate: var(--dl-card-rest-x, 0px) var(--dl-card-rest-y, 0px);
+  }
+  50% {
+    translate: var(--dl-card-rest-x, 0px) calc(var(--dl-card-rest-y, 0px) - (6px * var(--dl-motion-amp, 0.65)));
+  }
 }
 
 @keyframes dl-card-breathe {
-  0%, 100% { scale: var(--dl-canvas-scale, 1); }
-  50% { scale: calc(var(--dl-canvas-scale, 1) * 1.012); }
+  0%, 100% {
+    scale: var(--dl-canvas-scale, 1);
+  }
+  50% {
+    scale: calc(var(--dl-canvas-scale, 1) * (1 + (0.014 * var(--dl-motion-amp, 0.65))));
+  }
 }
 
 @keyframes dl-card-sway {
-  0%, 100% { rotate: calc(var(--dl-canvas-rotation, 0deg) - 0.5deg); }
-  50% { rotate: calc(var(--dl-canvas-rotation, 0deg) + 0.5deg); }
+  0%, 100% {
+    rotate: var(--dl-canvas-rotation, 0deg);
+  }
+  25% {
+    rotate: calc(var(--dl-canvas-rotation, 0deg) - (0.6deg * var(--dl-motion-amp, 0.65)));
+  }
+  75% {
+    rotate: calc(var(--dl-canvas-rotation, 0deg) + (0.6deg * var(--dl-motion-amp, 0.65)));
+  }
 }
 
 .dl-card-motion {
@@ -1623,15 +1675,15 @@ a.dl-studio-subcard:active {
 }
 
 .dl-card-motion-float {
-  animation: dl-card-float 6.5s ease-in-out infinite;
+  animation: dl-card-float 8.5s cubic-bezier(0.37, 0, 0.63, 1) infinite;
 }
 
 .dl-card-motion-breathe {
-  animation: dl-card-breathe 5.5s ease-in-out infinite;
+  animation: dl-card-breathe 7.5s cubic-bezier(0.37, 0, 0.63, 1) infinite;
 }
 
 .dl-card-motion-sway {
-  animation: dl-card-sway 7s ease-in-out infinite;
+  animation: dl-card-sway 9.5s cubic-bezier(0.37, 0, 0.63, 1) infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1733,13 +1785,11 @@ a.dl-studio-subcard:active {
 .dl-custom-inspector.dl-custom-sidebar .dl-sidebar-resize {
   left: -1px;
   z-index: 40;
-  width: 12px;
+  width: 14px;
 }
 
 .dl-custom-inspector.dl-custom-sidebar .dl-sidebar-resize:focus-visible {
-  outline: 1px solid rgba(255, 255, 255, 0.45);
-  outline-offset: -1px;
-  border-radius: 2px;
+  outline: none;
 }
 
 /* ---- 2. Header --------------------------------------------------------- */
@@ -1832,6 +1882,12 @@ a.dl-studio-subcard:active {
   box-shadow: var(--dl-studio-control-shadow);
 }
 
+.dl-custom-inspector.dl-custom-sidebar .dl-inspector-tabs[data-multi-row="true"] {
+  grid-auto-flow: row;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 3px;
+}
+
 .dl-custom-inspector.dl-custom-sidebar .dl-inspector-tab {
   height: 28px;
   min-width: 0;
@@ -1881,30 +1937,14 @@ a.dl-studio-subcard:active {
   overflow-y: auto;
   overflow-x: hidden;
   overscroll-behavior: contain;
-  scrollbar-width: thin;
-  scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
 }
 
 .dl-custom-inspector.dl-custom-sidebar .dl-inspector-scroll::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
-}
-
-.dl-custom-inspector.dl-custom-sidebar .dl-inspector-scroll::-webkit-scrollbar-button {
   display: none;
-}
-
-.dl-custom-inspector.dl-custom-sidebar .dl-inspector-scroll::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-.dl-custom-inspector.dl-custom-sidebar .dl-inspector-scroll::-webkit-scrollbar-thumb {
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.14);
-}
-
-.dl-custom-inspector.dl-custom-sidebar .dl-inspector-scroll:hover::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.26);
+  width: 0;
+  height: 0;
 }
 
 /* ---- 4. Body / extra --------------------------------------------------- */

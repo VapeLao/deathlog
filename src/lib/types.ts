@@ -413,6 +413,7 @@ const profileConfigBaseSchema = z.object({
     overlayGridSpacing: z.number().min(16).max(120).optional(),
     overlayOpacity: z.number().min(0.1).max(1).default(0.7),
     cardMotion: z.enum(["none", "float", "breathe", "sway"]).default("none"),
+    cardMotionStrength: z.number().min(0.2).max(1.5).optional(),
     customCursorEnabled: z.boolean().default(false),
     customCursorUrl: safeMediaUrlSchema,
     audioReactive: z.boolean().default(false),

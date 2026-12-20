@@ -352,15 +352,10 @@ export function ProfileExperience({
       ? discordPresence.avatarDecorationUrl
       : undefined;
 
-  const effectiveStatusDot: ProfileConfig["profile"]["statusDot"] = !discordConnected
-    ? "none"
-    : discord?.enabled
-      ? discord.syncStatusDot && discordPresence?.ok
-        ? discordPresence.status
-        : "none"
-      : allowManualStatusDot
-        ? profile.statusDot
-        : "none";
+  const effectiveStatusDot: ProfileConfig["profile"]["statusDot"] =
+    discordConnected && discord?.enabled && discord.syncStatusDot && discordPresence?.ok
+      ? discordPresence.status
+      : "none";
 
   useEffect(() => {
     setVideoVol(background.videoVolume ?? 0.7);
@@ -3783,6 +3778,7 @@ export function ProfileExperience({
             ...customCardSurface,
             ...resolveViewportCardStyle(),
             ...canvasTransformStyle(canvas.containerTransforms?.card),
+            ["--dl-motion-amp" as string]: String(appearance.cardMotionStrength ?? 0.65),
           }}
           className={`isolate overflow-visible ${cardMotionClass}`}
         >
@@ -4240,7 +4236,11 @@ export function ProfileExperience({
         {inPresetSlot("card", <div
           data-dl-depth-surface
           data-dl-glow={cardHasGlow || undefined}
-          style={{ ...cardStyle, ...presetOffsetStyle("card") }}
+          style={{
+            ...cardStyle,
+            ...presetOffsetStyle("card"),
+            ["--dl-motion-amp" as string]: String(appearance.cardMotionStrength ?? 0.65),
+          }}
           {...presetContainerAttrs("card")}
           onMouseMove={(e) => {
             const strength = appearance.tiltStrength ?? 5;

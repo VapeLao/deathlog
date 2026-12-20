@@ -372,12 +372,43 @@ const STUDIO_TIMEZONE_PRESETS: { value: string; label: string }[] = [
   { value: "UTC", label: "UTC (Universal Time)" },
 ];
 
-const SIDEBAR_TABS = [
+type SidebarTabId =
+  | "all"
+  | "info"
+  | "appearance"
+  | "surface"
+  | "border"
+  | "colors"
+  | "layout"
+  | "motion"
+  | "extras"
+  | "player";
+
+const STANDARD_SIDEBAR_TABS: readonly (readonly [SidebarTabId, string])[] = [
   ["all", "All"],
   ["info", "Content"],
   ["appearance", "Style"],
   ["motion", "Effects"],
-] as const;
+];
+
+const CARD_SIDEBAR_TABS: readonly (readonly [SidebarTabId, string])[] = [
+  ["surface", "Surface"],
+  ["border", "Border"],
+  ["colors", "Colors"],
+  ["layout", "Layout"],
+  ["motion", "Motion"],
+  ["extras", "Extras"],
+  ["player", "Player"],
+];
+
+const CARD_CATEGORY_SET = new Set<string>([
+  "surface",
+  "border",
+  "colors",
+  "layout",
+  "extras",
+  "player",
+]);
 
 function SidebarTabs({
   title,
@@ -390,39 +421,39 @@ function SidebarTabs({
   onClose?: () => void;
   children: React.ReactNode;
 }) {
-  const [tab, setTab] = useState<"all" | "appearance" | "motion" | "info">("all");
-  const [available, setAvailable] = useState<string[]>([]);
+  const [tab, setTab] = useState<SidebarTabId>("all");
+  const [available, setAvailable] = useState<SidebarTabId[]>([]);
+  const [isCardMode, setIsCardMode] = useState(false);
   const contentRef = useRef<HTMLDivElement>(null);
   const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
 
   useLayoutEffect(() => {
-    setTab("all");
+    setTab(resetKey === "card" ? "surface" : "all");
   }, [resetKey]);
 
   useLayoutEffect(() => {
     const root = contentRef.current;
     if (!root) return;
-    const classify = (label: string) => {
+    const classify = (label: string): SidebarTabId => {
       const text = label.toLowerCase();
-      if (/motion|animation|entrance|tilt|effect|cursor|shader|overlay|ambient|audio.reactive|glow|shimmer|ring|pose/.test(text)) return "motion";
+      if (/motion|animation|entrance|tilt|effect|cursor|shader|overlay|ambient|glow|shimmer|ring|pose/.test(text)) return "motion";
       if (/profile details|visible data|information|identity|handle|username|subtitle|bio|display name|followers|friends|joined|description|extras|tags|location|clock|discord|goal|countdown|quote|server/.test(text)) return "info";
       return "appearance";
     };
     const update = () => {
       const categories = new Set<string>();
-      const applyCategory = (element: HTMLElement, category: string) => {
-        const hasControls =
-          element.matches("button, input, select, textarea") ||
-          Boolean(element.querySelector("button, input, select, textarea, [role='switch']"));
-        const isAvailable = hasControls && !element.hidden && !element.closest("[hidden]");
-        if (isAvailable) categories.add(category);
-        element.dataset.sidebarFiltered = tab !== "all" && category !== tab ? "true" : "false";
-      };
+      const taggedElements: Array<{ element: HTMLElement; category: string }> = [];
       const walk = (parent: Element) => {
         for (const child of Array.from(parent.children)) {
           if (!(child instanceof HTMLElement) || child.classList.contains("dl-inspector-heading")) continue;
           if (child.dataset.sidebarGroup !== undefined) {
-            applyCategory(child, child.dataset.sidebarCategory || classify(child.textContent ?? ""));
+            const category = child.dataset.sidebarCategory || classify(child.textContent ?? "");
+            const hasControls =
+              child.matches("button, input, select, textarea") ||
+              Boolean(child.querySelector("button, input, select, textarea, [role='switch']"));
+            const isAvailable = hasControls && !child.hidden && !child.closest("[hidden]");
+            if (isAvailable) categories.add(category);
+            taggedElements.push({ element: child, category });
             continue;
           }
           delete child.dataset.sidebarFiltered;
@@ -430,9 +461,31 @@ function SidebarTabs({
         }
       };
       walk(root);
-      const next = ["info", "appearance", "motion"].filter((category) => categories.has(category));
+
+      const multiCardMode = Array.from(categories).some((c) => CARD_CATEGORY_SET.has(c));
+      setIsCardMode((prev) => (prev === multiCardMode ? prev : multiCardMode));
+
+      const order: SidebarTabId[] = multiCardMode
+        ? ["surface", "border", "colors", "layout", "motion", "extras", "player"]
+        : ["info", "appearance", "motion"];
+      const next = order.filter((category) => categories.has(category));
       setAvailable((previous) => (previous.join(",") === next.join(",") ? previous : next));
-      if (tab !== "all" && !categories.has(tab)) setTab("all");
+
+      let activeTab = tab;
+      if (multiCardMode) {
+        if (activeTab === "all" || !categories.has(activeTab)) {
+          activeTab = next[0] ?? "surface";
+          if (activeTab !== tab) setTab(activeTab);
+        }
+      } else if (activeTab !== "all" && !categories.has(activeTab)) {
+        activeTab = "all";
+        setTab("all");
+      }
+
+      for (const { element, category } of taggedElements) {
+        element.dataset.sidebarFiltered =
+          activeTab !== "all" && category !== activeTab ? "true" : "false";
+      }
     };
     update();
     const observer = new MutationObserver(update);
@@ -440,9 +493,11 @@ function SidebarTabs({
     return () => observer.disconnect();
   });
 
-  const visibleTabs = SIDEBAR_TABS.filter(([id]) => id === "all" || available.includes(id));
+  const visibleTabs = isCardMode
+    ? CARD_SIDEBAR_TABS.filter(([id]) => available.includes(id))
+    : STANDARD_SIDEBAR_TABS.filter(([id]) => id === "all" || available.includes(id));
 
-  const selectTab = (next: "all" | "appearance" | "motion" | "info") => {
+  const selectTab = (next: SidebarTabId) => {
     setTab(next);
     if (contentRef.current) contentRef.current.scrollTop = 0;
   };
@@ -482,8 +537,14 @@ function SidebarTabs({
             </button>
           )}
         </div>
-        {visibleTabs.length > 2 && (
-          <div role="tablist" aria-label="Settings sections" className="dl-inspector-tabs" onKeyDown={handleTabKeyDown}>
+        {(isCardMode ? visibleTabs.length > 1 : visibleTabs.length > 2) && (
+          <div
+            role="tablist"
+            aria-label="Settings sections"
+            className="dl-inspector-tabs"
+            data-multi-row={visibleTabs.length > 4 ? "true" : undefined}
+            onKeyDown={handleTabKeyDown}
+          >
             {visibleTabs.map(([id, label]) => (
               <button
                 key={id}
@@ -501,7 +562,7 @@ function SidebarTabs({
           </div>
         )}
       </header>
-      <div key={resetKey} ref={contentRef} className="dl-thin-scroll dl-inspector-scroll">
+      <div key={resetKey} ref={contentRef} className="dl-inspector-scroll">
         {children}
       </div>
     </>
@@ -766,7 +827,7 @@ function PresetAppearanceControls({
 
   return (
     <>
-      <section className="dl-card" data-sidebar-group data-sidebar-category="appearance">
+      <section className="dl-card" data-sidebar-group data-sidebar-category="surface">
         <h3 className="dl-card-title">Card surface</h3>
         <div className="space-y-3">
           {appearance.layout === "minimal" && context === "preset" && (
@@ -838,7 +899,7 @@ function PresetAppearanceControls({
         </div>
       </section>
 
-      <section className="dl-card" data-sidebar-group data-sidebar-category="appearance">
+      <section className="dl-card" data-sidebar-group data-sidebar-category="border">
         <h3 className="dl-card-title">Border, glow &amp; shadow</h3>
         <div className="space-y-3">
           <div className="dl-field">
@@ -943,7 +1004,7 @@ function PresetAppearanceControls({
       </section>
 
       {context === "preset" && (
-        <section className="dl-card" data-sidebar-group data-sidebar-category="appearance">
+        <section className="dl-card" data-sidebar-group data-sidebar-category="layout">
           <h3 className="dl-card-title">Layout &amp; size</h3>
           <div className="space-y-3">
             {appearance.layout !== "lyrics-card" && (
@@ -1199,7 +1260,7 @@ function CardPaletteControls({
     []
   );
   return (
-    <section className="dl-card" data-sidebar-group data-sidebar-category="appearance">
+    <section className="dl-card" data-sidebar-group data-sidebar-category="colors">
       <h3 className="dl-card-title">Colors &amp; fonts</h3>
       <div className="space-y-3">
         {(
@@ -1306,7 +1367,7 @@ function CardExtrasControls({
   onConnectDiscord?: () => void;
 }) {
   return (
-    <section className="dl-card" data-sidebar-group data-sidebar-category="info">
+    <section className="dl-card" data-sidebar-group data-sidebar-category="extras">
       <h3 className="dl-card-title">Card toggles &amp; Discord</h3>
       <div className="space-y-1.5">
         <WidgetToggle
@@ -1336,16 +1397,6 @@ function CardExtrasControls({
             patch((p) => ({
               ...p,
               appearance: { ...p.appearance, showCopyHandle: v },
-            }))
-          }
-        />
-        <WidgetToggle
-          label="Animated browser tab title"
-          checked={config.appearance.animatedTabTitle ?? false}
-          onChange={(v) =>
-            patch((p) => ({
-              ...p,
-              appearance: { ...p.appearance, animatedTabTitle: v },
             }))
           }
         />
@@ -1398,6 +1449,7 @@ function CardExtrasControls({
 
 function CardInteractionControls({ appearance, patch }: { appearance: ProfileConfig["appearance"]; patch: (updater: (p: ProfileConfig) => ProfileConfig) => void }) {
   const update = (next: Partial<ProfileConfig["appearance"]>) => patch((p) => ({ ...p, appearance: { ...p.appearance, ...next } }));
+  const motionStrength = Math.round((appearance.cardMotionStrength ?? 0.65) * 100);
   return (
     <section className="dl-card" data-sidebar-group data-sidebar-category="motion">
       <h3 className="dl-card-title">Card motion</h3>
@@ -1406,8 +1458,23 @@ function CardInteractionControls({ appearance, patch }: { appearance: ProfileCon
         <WidgetToggle label="3D tilt" checked={appearance.hoverTilt} onChange={(hoverTilt) => update({ hoverTilt })} />
         {appearance.hoverTilt && <MiniSlider label="Tilt strength" value={appearance.tiltStrength ?? 5} min={1} max={16} display={`${appearance.tiltStrength ?? 5}°`} onChange={(tiltStrength) => update({ tiltStrength })} />}
         <WidgetDesignSelect label="Idle motion" value={appearance.cardMotion ?? "none"} options={[{value:"none",label:"None"},{value:"float",label:"Float"},{value:"breathe",label:"Breathe"},{value:"sway",label:"Sway"}]} onChange={(cardMotion) => update({ cardMotion:cardMotion as ProfileConfig["appearance"]["cardMotion"] })} />
-        <WidgetToggle label="Audio-reactive pulse" checked={appearance.audioReactive ?? false} onChange={(audioReactive) => update({ audioReactive })} />
-        {appearance.audioReactive && <MiniSlider label="Pulse intensity" value={Math.round((appearance.audioReactiveStrength ?? 1)*100)} min={20} max={200} step={10} display={`${Math.round((appearance.audioReactiveStrength ?? 1)*100)}%`} onChange={(v) => update({ audioReactiveStrength:v/100 })} />}
+        {(appearance.cardMotion ?? "none") !== "none" && (
+          <div className="dl-well">
+            <MiniSlider
+              label="Motion strength"
+              value={motionStrength}
+              min={20}
+              max={150}
+              step={5}
+              display={`${motionStrength}%`}
+              onReset={() => update({ cardMotionStrength: 0.65 })}
+              onChange={(v) => update({ cardMotionStrength: v / 100 })}
+            />
+          </div>
+        )}
+        <p className="text-[11px] leading-relaxed text-zinc-500">
+          Entrance, 3D tilt, and idle motion are only visible in Test mode.
+        </p>
       </div>
     </section>
   );
@@ -1417,7 +1484,7 @@ function CardBannerControls({ config, patch, apiBase, onUploaded }: { config: Pr
   const profile = config.profile;
   const updateProfile = (updates: Partial<ProfileConfig["profile"]>) => patch((p) => ({ ...p, profile: { ...p.profile, ...updates } }));
   return (
-    <section className="dl-card" data-sidebar-group data-sidebar-category="appearance">
+    <section className="dl-card" data-sidebar-group data-sidebar-category="surface">
       <h3 className="dl-card-title">Banner</h3>
       <div className="space-y-3">
         <FileUploadSlot apiBase={apiBase} compact category="banner" label="Banner image" accept="image/*" value={profile.bannerUrl ?? ""} onChange={(url) => updateProfile({ bannerUrl: url })} onUploaded={onUploaded} />
@@ -1435,7 +1502,7 @@ function CardBannerControls({ config, patch, apiBase, onUploaded }: { config: Pr
   );
 }
 
-function PresetCardDetails({ config, patch, apiBase, onUploaded, isOwner }: { config: ProfileConfig; patch: (updater: (p: ProfileConfig) => ProfileConfig) => void; apiBase?: string; onUploaded?: (asset: MediaAsset) => void; isOwner: boolean }) {
+function PresetCardDetails({ config, patch, apiBase, onUploaded }: { config: ProfileConfig; patch: (updater: (p: ProfileConfig) => ProfileConfig) => void; apiBase?: string; onUploaded?: (asset: MediaAsset) => void; isOwner: boolean }) {
   const [selectedLine, setSelectedLine] = useState<SeparatorLineId | null>(null);
   const options = SEPARATOR_LINES_BY_LAYOUT[config.appearance.layout] ?? [];
   const active = options.find((option) => option.id === selectedLine)?.id ?? options[0]?.id;
@@ -1444,30 +1511,11 @@ function PresetCardDetails({ config, patch, apiBase, onUploaded, isOwner }: { co
     if (!active) return;
     patch((p) => ({ ...p, appearance: { ...p.appearance, cardSeparators: { ...p.appearance.cardSeparators, lines: { ...p.appearance.cardSeparators?.lines, [active]: { ...p.appearance.cardSeparators?.lines?.[active], ...updates } } } } }));
   };
-  const profile = config.profile;
-  const updateProfile = (updates: Partial<ProfileConfig["profile"]>) => patch((p) => ({ ...p, profile: { ...p.profile, ...updates } }));
   return (
     <>
-      {config.appearance.layout !== "compact" && (
-        <section className="dl-card" data-sidebar-group data-sidebar-category="info">
-          <h3 className="dl-card-title">Card labels</h3>
-          <div className="space-y-3">
-            <label className="dl-field">
-              <span className="dl-field-label">Footer signature</span>
-              <input maxLength={120} value={profile.footerText} onChange={(e) => updateProfile({ footerText:e.target.value })} className="dl-glass-btn w-full text-white outline-none" />
-            </label>
-            {isOwner && (
-              <label className="dl-field">
-                <span className="dl-field-label">UID label</span>
-                <input maxLength={24} value={profile.uidLabel} onChange={(e) => updateProfile({ uidLabel:e.target.value })} className="dl-glass-btn w-full text-white outline-none" />
-              </label>
-            )}
-          </div>
-        </section>
-      )}
       {config.appearance.layout !== "compact" && (config.appearance.layout !== "minimal" || config.appearance.minimalSurfaceEnabled) && <CardBannerControls config={config} patch={patch} apiBase={apiBase} onUploaded={onUploaded} />}
       {options.length > 0 && (
-        <section className="dl-card" data-sidebar-group data-sidebar-category="appearance">
+        <section className="dl-card" data-sidebar-group data-sidebar-category="border">
           <h3 className="dl-card-title">Separator lines</h3>
           <div className="space-y-3">
             <WidgetToggle label="Show lines" checked={config.appearance.cardSeparators?.enabled ?? true} onChange={(v) => patch((p) => ({ ...p, appearance: { ...p.appearance, cardSeparators: { ...p.appearance.cardSeparators, enabled:v } } }))} />
@@ -1889,6 +1937,9 @@ function WidgetContainerPanel({
             onChange={(v) => update({ tiltStrength: v })}
           />
         )}
+        <p className="text-[11px] leading-relaxed text-zinc-500">
+          Entrance and 3D tilt are only visible in Test mode.
+        </p>
       </div>
     </section>
     </>
@@ -5623,7 +5674,11 @@ export function CustomCanvasStudio({
   const lyricsSurfaceOptions = [{ value: "card", label: "Card" }, { value: "custom", label: "Custom" }, { value: "none", label: "None" }];
   const updateLyricsStyle = (updates: Partial<NonNullable<NonNullable<ProfileConfig["music"]["styleSettings"]>["lyrics"]>>) => patch((profile) => ({ ...profile, music: { ...profile.music, styleSettings: { ...profile.music.styleSettings, lyrics: { ...profile.music.styleSettings?.lyrics, ...updates } } } }));
   const lyricsSettings = (
-    <section className="dl-card" data-sidebar-group data-sidebar-category="appearance">
+    <section
+      className="dl-card"
+      data-sidebar-group
+      data-sidebar-category={showingNamedDesign && presetSelection === "card" ? "player" : "appearance"}
+    >
       <h3 className="dl-card-title">Lyrics</h3>
       <div className="space-y-3">
         <MiniSlider
@@ -5648,14 +5703,14 @@ export function CustomCanvasStudio({
         <details className="dl-fold">
           <summary>Lyrics player</summary>
           <div className="space-y-3">
-            <WidgetToggle label="Player bar" checked={lyricsCfg.showLyricsBar ?? true} onChange={(v) => updateLyricsStyle({ showLyricsBar: v })} />
+            <WidgetToggle label="Player bar" checked={lyricsCfg.showLyricsBar ?? true} onChange={(v) => updateLyricsStyle({ showLyricsBar: v, showLyricsBottom: false })} />
             {(lyricsCfg.showLyricsBar ?? true) && <>
-              <WidgetDesignSelect label="Bar surface" value={lyricsCfg.lyricsBarMode ?? "custom"} options={lyricsSurfaceOptions} onChange={(v) => updateLyricsStyle({ lyricsBarMode: v as "card" | "custom" | "none" })} />
+              <WidgetDesignSelect label="Bar surface" value={lyricsCfg.lyricsBarMode ?? "custom"} options={lyricsSurfaceOptions} onChange={(v) => updateLyricsStyle({ lyricsBarMode: v as "card" | "custom" | "none", showLyricsBottom: false })} />
               {(lyricsCfg.lyricsBarMode ?? "custom") === "custom" && (
                 <div className="dl-well">
-                  <ColorRow label="Bar color" value={lyricsCfg.lyricsBarColor ?? "#000000"} onChange={(v) => updateLyricsStyle({ lyricsBarColor: v })} />
-                  <MiniSlider label="Bar opacity" value={Math.round((lyricsCfg.lyricsBarOpacity ?? 0.25)*100)} min={0} max={100} display={`${Math.round((lyricsCfg.lyricsBarOpacity ?? 0.25)*100)}%`} onChange={(v) => updateLyricsStyle({ lyricsBarOpacity: v/100 })} />
-                  <MiniSlider label="Bar blur" value={lyricsCfg.lyricsBarBlur ?? 0} min={0} max={40} display={`${lyricsCfg.lyricsBarBlur ?? 0}px`} onChange={(v) => updateLyricsStyle({ lyricsBarBlur: v })} />
+                  <ColorRow label="Bar color" value={lyricsCfg.lyricsBarColor ?? "#000000"} onChange={(v) => updateLyricsStyle({ lyricsBarColor: v, showLyricsBottom: false })} />
+                  <MiniSlider label="Bar opacity" value={Math.round((lyricsCfg.lyricsBarOpacity ?? 0.25)*100)} min={0} max={100} display={`${Math.round((lyricsCfg.lyricsBarOpacity ?? 0.25)*100)}%`} onChange={(v) => updateLyricsStyle({ lyricsBarOpacity: v/100, showLyricsBottom: false })} />
+                  <MiniSlider label="Bar blur" value={lyricsCfg.lyricsBarBlur ?? 0} min={0} max={40} display={`${lyricsCfg.lyricsBarBlur ?? 0}px`} onChange={(v) => updateLyricsStyle({ lyricsBarBlur: v, showLyricsBottom: false })} />
                 </div>
               )}
               <WidgetToggle label="Bar border" checked={lyricsCfg.lyricsBarBorder ?? false} onChange={(v) => updateLyricsStyle({ lyricsBarBorder: v })} />
@@ -5674,18 +5729,6 @@ export function CustomCanvasStudio({
                 <ColorRow label="Progress color" value={lyricsCfg.lyricsTopProgressColor ?? "#FFFFFF"} onChange={(v) => updateLyricsStyle({ lyricsTopProgressColor: v })} />
               </div>
             )}
-            <WidgetToggle label="Bottom strip" checked={lyricsCfg.showLyricsBottom ?? false} onChange={(v) => updateLyricsStyle({ showLyricsBottom: v })} />
-            {(lyricsCfg.showLyricsBottom ?? false) && <>
-              <WidgetDesignSelect label="Strip surface" value={lyricsCfg.lyricsBottomMode ?? "custom"} options={lyricsSurfaceOptions} onChange={(v) => updateLyricsStyle({ lyricsBottomMode: v as "card" | "custom" | "none" })} />
-              {(lyricsCfg.lyricsBottomMode ?? "custom") === "custom" && (
-                <div className="dl-well">
-                  <ColorRow label="Strip color" value={lyricsCfg.lyricsBottomColor ?? "#000000"} onChange={(v) => updateLyricsStyle({ lyricsBottomColor: v })} />
-                  <MiniSlider label="Strip opacity" value={Math.round((lyricsCfg.lyricsBottomOpacity ?? 0.12)*100)} min={0} max={100} display={`${Math.round((lyricsCfg.lyricsBottomOpacity ?? 0.12)*100)}%`} onChange={(v) => updateLyricsStyle({ lyricsBottomOpacity: v/100 })} />
-                  <MiniSlider label="Strip blur" value={lyricsCfg.lyricsBottomBlur ?? 0} min={0} max={40} display={`${lyricsCfg.lyricsBottomBlur ?? 0}px`} onChange={(v) => updateLyricsStyle({ lyricsBottomBlur: v })} />
-                </div>
-              )}
-              <MiniSlider label="Strip height" value={lyricsCfg.lyricsBottomHeight ?? 14} min={0} max={32} display={`${lyricsCfg.lyricsBottomHeight ?? 14}px`} onChange={(v) => updateLyricsStyle({ lyricsBottomHeight: v })} />
-            </>}
             <WidgetToggle label="Show cover" checked={!(lyricsCfg.hideLyricsCover ?? false)} onChange={(v) => updateLyricsStyle({ hideLyricsCover: !v })} />
             <WidgetToggle label="Show title & artist" checked={!(lyricsCfg.hideLyricsInfo ?? false)} onChange={(v) => updateLyricsStyle({ hideLyricsInfo: !v })} />
             <WidgetToggle label="Play button" checked={!(lyricsCfg.hideLyricsPlay ?? false)} onChange={(v) => updateLyricsStyle({ hideLyricsPlay: !v })} />
@@ -5711,7 +5754,7 @@ export function CustomCanvasStudio({
                 {inspectorSelection === "card" && (
                   <div className="space-y-3">
                     {!usingPresetInspector && (
-                      <section className="dl-card" data-sidebar-group data-sidebar-category="appearance">
+                      <section className="dl-card" data-sidebar-group data-sidebar-category="layout">
                         <h3 className="dl-card-title">Position anchor</h3>
                         <div className="dl-choice-grid" role="group" aria-label="Position anchor">
                           {CUSTOM_ANCHORS.map((a) => (
@@ -5736,7 +5779,6 @@ export function CustomCanvasStudio({
 
                     <PresetAppearanceControls appearance={appearance} patch={patch} context="custom" />
                     <CardPaletteControls appearance={appearance} patch={patch} showThemePresets={canEditOwnerExtras} />
-                    <CardMediaControls config={config} patch={patch} apiBase={apiBase} onUploaded={onUploaded} />
                     <CardBannerControls config={config} patch={patch} apiBase={apiBase} onUploaded={onUploaded} />
                     <CardExtrasControls
                       config={config}
@@ -7804,16 +7846,6 @@ export function CustomCanvasStudio({
                                   }))
                                 }
                               />
-                              <WidgetToggle
-                                label="Animated browser tab title"
-                                checked={appearance.animatedTabTitle ?? false}
-                                onChange={(animatedTabTitle) =>
-                                  patch((p) => ({
-                                    ...p,
-                                    appearance: { ...p.appearance, animatedTabTitle },
-                                  }))
-                                }
-                              />
                               {(() => {
                                 const verifiedBadge = config.badges.find(
                                   (b) => b.id === "official-verified"
@@ -8994,7 +9026,6 @@ export function CustomCanvasStudio({
       <PresetAppearanceControls appearance={appearance} patch={patch} />
       <CardPaletteControls appearance={appearance} patch={patch} showThemePresets={canEditOwnerExtras} />
       <CardInteractionControls appearance={appearance} patch={patch} />
-      <CardMediaControls config={config} patch={patch} apiBase={apiBase} onUploaded={onUploaded} />
       <CardExtrasControls
         config={config}
         patch={patch}
@@ -9141,7 +9172,7 @@ export function CustomCanvasStudio({
       >
         {deviceView === "desktop" ? (
           showingNamedDesign ? (
-            <div data-background-selected={backgroundSelected && editing || undefined} className="relative flex-1 min-w-0 overflow-y-auto overflow-x-hidden bg-transparent">
+            <div data-background-selected={backgroundSelected && editing || undefined} className="dl-no-scrollbar relative flex-1 min-w-0 overflow-y-auto overflow-x-hidden bg-transparent">
               <div
                 ref={presetStageRef}
                 onPointerDown={handlePresetPointerDown}
@@ -9369,6 +9400,7 @@ export function CustomCanvasStudio({
                 top: cardCoords.y,
                 width: canvas.cardW,
                 height: canvas.cardH,
+                ["--dl-motion-amp" as string]: String(appearance.cardMotionStrength ?? 0.65),
               }}
               className={`group z-10 cursor-move ${cardMotionClass}`}
             >
@@ -10061,7 +10093,7 @@ export function CustomCanvasStudio({
                       <MiniSlider label="Blur" value={config.intro.blur} min={0} max={36} display={`${config.intro.blur}px`} onChange={(v) => patch((p) => ({ ...p, intro: { ...p.intro, blur:v } }))} />
                       <MiniSlider label="Opacity" value={Math.round(config.intro.opacity*100)} min={25} max={100} display={`${Math.round(config.intro.opacity*100)}%`} onChange={(v) => patch((p) => ({ ...p, intro: { ...p.intro, opacity:v/100 } }))} />
                       <MiniSlider label="Title size" value={config.intro.fontSize ?? 18} min={12} max={34} display={`${config.intro.fontSize ?? 18}px`} onChange={(v) => patch((p) => ({ ...p, intro: { ...p.intro, fontSize:v } }))} />
-                      <p className="text-[11px] leading-relaxed text-zinc-500">The intro is shown to visitors when they open your profile.</p>
+                      <p className="text-[11px] leading-relaxed text-zinc-500">Only visible in Test mode and on your live profile.</p>
                     </>}
                   </div>
                 </section>

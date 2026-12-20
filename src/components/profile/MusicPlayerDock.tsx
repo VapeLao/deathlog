@@ -1864,17 +1864,18 @@ export function MusicPlayerDock({
           : {}),
       };
     };
+    const effectiveLyricsBarColor =
+      lyricsBarColor === LYRICS_BAR_DEFAULT_COLOR &&
+      showLyricsBottom &&
+      lyricsBottomColor &&
+      lyricsBottomColor !== LYRICS_BOTTOM_DEFAULT_COLOR
+        ? lyricsBottomColor
+        : lyricsBarColor;
     const lyricsBarSurface = buildCustomZoneSurface(
       lyricsBarMode,
-      lyricsBarColor,
+      effectiveLyricsBarColor,
       lyricsBarOpacity,
       lyricsBarBlur
-    );
-    const lyricsBottomSurface = buildCustomZoneSurface(
-      lyricsBottomMode,
-      lyricsBottomColor,
-      lyricsBottomOpacity,
-      lyricsBottomBlur
     );
     const lyricsBarBorderRgb = hexToRgbTriplet(lyricsBarBorderColor, [255, 255, 255]);
     const lyricsBarSurfaceStyle: React.CSSProperties =
@@ -2190,16 +2191,6 @@ export function MusicPlayerDock({
                     )}
                   </div>
                 </div>
-                {showLyricsBottom && clippedBottomHeight > 0 && (
-                  <div
-                    aria-hidden="true"
-                    className="w-full shrink-0"
-                    style={{
-                      height: `${clippedBottomHeight}px`,
-                      ...lyricsBottomSurface,
-                    }}
-                  />
-                )}
               </>
             ) : null
           ) : (

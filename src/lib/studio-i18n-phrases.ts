@@ -2320,6 +2320,20 @@ export const STUDIO_PHRASES: Record<string, Pair> = {
     "Sigue estos pasos para obtener el valor correcto",
     "Siga estes passos para obter o valor correto",
   ],
+  "Motion": ["Movimiento", "Movimento"],
+  "Motion strength": ["Intensidad de movimiento", "Intensidade do movimento"],
+  "Entrance, 3D tilt, and idle motion are only visible in Test mode.": [
+    "La entrada, inclinación 3D y movimiento en reposo solo se ven en modo Probar.",
+    "Entrada, inclinação 3D e movimento em repouso só aparecem no modo Testar.",
+  ],
+  "Entrance and 3D tilt are only visible in Test mode.": [
+    "La entrada y la inclinación 3D solo se ven en modo Probar.",
+    "Entrada e inclinação 3D só aparecem no modo Testar.",
+  ],
+  "Only visible in Test mode and on your live profile.": [
+    "Solo visible en modo Probar y en tu perfil en vivo.",
+    "Visível apenas no modo Testar e no seu perfil ao vivo.",
+  ],
 };
 
 // Lowercase fallback index built once on module load

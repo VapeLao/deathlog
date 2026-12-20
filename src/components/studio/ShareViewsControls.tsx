@@ -47,7 +47,7 @@ export interface ShareButtonValues {
 
 export type ShareButtonPatch = Partial<ShareButtonValues>;
 
-export type ViewCounterStyleValue = "glass" | "pill" | "minimal" | "solid";
+export type ViewCounterStyleValue = "themed" | "glass" | "pill" | "minimal" | "solid";
 export type ViewCounterPositionValue = "footer" | "top-right" | "bottom-right";
 
 export interface ViewCounterValues {
@@ -57,6 +57,8 @@ export interface ViewCounterValues {
   compact: boolean;
   label: string;
   position: ViewCounterPositionValue;
+  iconColor?: string;
+  textColor?: string;
   baseViews?: number;
   viewCountMode?: "per-ip" | "per-ip-daily";
 }
@@ -64,7 +66,7 @@ export interface ViewCounterValues {
 export type ViewCounterPatch = Partial<ViewCounterValues>;
 
 export type ViewCounterStylePatch = Partial<
-  Pick<ViewCounterValues, "style" | "showIcon" | "compact" | "label">
+  Pick<ViewCounterValues, "style" | "showIcon" | "compact" | "label" | "iconColor" | "textColor">
 >;
 
 export function shareButtonValuesFromAppearance(
@@ -145,6 +147,8 @@ export function viewCounterValuesFromProfile(
     compact: profile.viewCounterCompact ?? false,
     label: profile.viewCounterLabel ?? "",
     position: profile.viewCounterPosition ?? "footer",
+    iconColor: profile.viewCounterIconColor ?? "",
+    textColor: profile.viewCounterTextColor ?? "",
     baseViews: profile.baseViews,
     viewCountMode: profile.viewCountMode ?? "per-ip",
   };
@@ -161,6 +165,8 @@ export function applyViewCounterProfilePatch(
   if (patch.compact !== undefined) next.viewCounterCompact = patch.compact;
   if (patch.label !== undefined) next.viewCounterLabel = patch.label.slice(0, 24);
   if (patch.position !== undefined) next.viewCounterPosition = patch.position;
+  if (patch.iconColor !== undefined) next.viewCounterIconColor = patch.iconColor;
+  if (patch.textColor !== undefined) next.viewCounterTextColor = patch.textColor;
   if (patch.baseViews !== undefined) {
     next.baseViews = clamp(Math.round(patch.baseViews), 0, 10_000_000);
   }
@@ -200,6 +206,7 @@ const SHARE_POSITION_OPTIONS: { id: SharePositionValue; label: string }[] = [
 ];
 
 const VIEW_STYLE_OPTIONS: { id: ViewCounterStyleValue; label: string }[] = [
+  { id: "themed", label: "Themed" },
   { id: "glass", label: "Glass" },
   { id: "pill", label: "Pill" },
   { id: "minimal", label: "Minimal" },
@@ -666,7 +673,7 @@ export function ViewCounterControls({
           <div className="space-y-3">
             <div className="dl-field">
               <span className="dl-field-label">Button style</span>
-              <div className="dl-choice-grid" data-cols="4" role="group" aria-label="View counter style">
+              <div className="dl-choice-grid" data-cols="3" role="group" aria-label="View counter style">
                 {VIEW_STYLE_OPTIONS.map((opt) => (
                   <button
                     key={opt.id}
@@ -680,6 +687,19 @@ export function ViewCounterControls({
                 ))}
               </div>
             </div>
+
+            <ColorField
+              compact
+              label="Icon color"
+              value={value.iconColor || "#FFFFFF"}
+              onChange={(v) => onChange({ iconColor: v })}
+            />
+            <ColorField
+              compact
+              label="Text color"
+              value={value.textColor || "#FFFFFF"}
+              onChange={(v) => onChange({ textColor: v })}
+            />
 
             {showPosition && (
               <div className="dl-field">
@@ -774,10 +794,25 @@ export function ViewCounterControls({
           <span className="block text-[11px] text-zinc-400">Button style</span>
           <SegPick
             compact
-            cols="grid-cols-4"
+            cols="grid-cols-3"
             value={value.style}
             onChange={(v) => onChange({ style: v })}
             options={VIEW_STYLE_OPTIONS}
+          />
+        </div>
+
+        <div className="grid grid-cols-2 gap-3">
+          <ColorField
+            compact
+            label="Icon color"
+            value={value.iconColor || "#FFFFFF"}
+            onChange={(v) => onChange({ iconColor: v })}
+          />
+          <ColorField
+            compact
+            label="Text color"
+            value={value.textColor || "#FFFFFF"}
+            onChange={(v) => onChange({ textColor: v })}
           />
         </div>
 

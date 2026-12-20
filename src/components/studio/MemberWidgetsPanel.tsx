@@ -450,12 +450,74 @@ export function MemberWidgetsPanel({
     ...(w.platformCards?.[key] ?? {}),
   });
 
+  const clearPresetHiddenForWidgets = (
+    p: ProfileConfig,
+    widgetKeys: string[]
+  ): ProfileConfig["customCanvas"] => {
+    const cc = p.customCanvas;
+    if (!cc || widgetKeys.length === 0) return cc;
+    const stripFromMap = (
+      map: NonNullable<ProfileConfig["customCanvas"]>["presetOffsets"]
+    ) => {
+      if (!map) return map;
+      let changed = false;
+      const nextMap: NonNullable<typeof map> = {};
+      for (const [layoutKey, layoutOffsets] of Object.entries(map)) {
+        if (!layoutOffsets) {
+          nextMap[layoutKey] = layoutOffsets;
+          continue;
+        }
+        let layoutChanged = false;
+        const nextLayout = { ...layoutOffsets };
+        for (const key of widgetKeys) {
+          const entry = nextLayout[key];
+          if (entry?.hidden) {
+            const { hidden: _hidden, ...rest } = entry;
+            if (
+              rest.x === 0 &&
+              rest.y === 0 &&
+              Object.keys(rest).length <= 2
+            ) {
+              delete nextLayout[key];
+            } else {
+              nextLayout[key] = rest;
+            }
+            layoutChanged = true;
+            changed = true;
+          }
+        }
+        nextMap[layoutKey] = layoutChanged ? nextLayout : layoutOffsets;
+      }
+      return changed ? nextMap : map;
+    };
+    const nextDesktop = stripFromMap(cc.presetOffsets);
+    const nextMobile = stripFromMap(cc.presetMobileOffsets);
+    if (nextDesktop === cc.presetOffsets && nextMobile === cc.presetMobileOffsets) {
+      return cc;
+    }
+    return {
+      ...cc,
+      presetOffsets: nextDesktop,
+      presetMobileOffsets: nextMobile,
+    };
+  };
+
   const patchPlatformCard = (
     key: PlatformCardKey,
     patchObj: Partial<PlatformCardConfig>
   ) => {
+    const keysToUnhide: string[] = [];
+    if (patchObj.enabled === true) keysToUnhide.push(`widget:${key}`);
+    if (patchObj.showCharacter === true) {
+      if (key === "minecraft") keysToUnhide.push("widget:mc_character");
+      if (key === "roblox") keysToUnhide.push("widget:roblox_character");
+    }
     onPatch((p) => ({
       ...p,
+      customCanvas:
+        keysToUnhide.length > 0
+          ? clearPresetHiddenForWidgets(p, keysToUnhide)
+          : p.customCanvas,
       widgets: {
         ...p.widgets,
         platformCards: {
@@ -527,10 +589,23 @@ export function MemberWidgetsPanel({
       const list = Array.isArray(cur) ? cur.filter((x) => x !== id) : [];
       return next ? [...list, id] : list;
     };
+    const keysToUnhide = next
+      ? [
+          `widget:${id}`,
+          ...(id === "minecraft" ? ["widget:mc_character"] : []),
+          ...(id === "roblox" ? ["widget:roblox_character"] : []),
+        ]
+      : [];
+    const withUnhide = (p: ProfileConfig): ProfileConfig["customCanvas"] =>
+      keysToUnhide.length > 0
+        ? clearPresetHiddenForWidgets(p, keysToUnhide)
+        : p.customCanvas;
+
     switch (id) {
       case "discord_presence":
         onPatch((p) => ({
           ...p,
+          customCanvas: withUnhide(p),
           discord: { ...p.discord, enabled: next },
           widgets: { ...p.widgets, order: nextOrder(p.widgets?.order) },
         }));
@@ -538,6 +613,7 @@ export function MemberWidgetsPanel({
       case "discord_server":
         onPatch((p) => ({
           ...p,
+          customCanvas: withUnhide(p),
           widgets: {
             ...p.widgets,
             discordServerEnabled: next,
@@ -548,6 +624,7 @@ export function MemberWidgetsPanel({
       case "clock":
         onPatch((p) => ({
           ...p,
+          customCanvas: withUnhide(p),
           profile: { ...p.profile, showClock: next },
           widgets: { ...p.widgets, order: nextOrder(p.widgets?.order) },
         }));
@@ -555,6 +632,7 @@ export function MemberWidgetsPanel({
       case "quote":
         onPatch((p) => ({
           ...p,
+          customCanvas: withUnhide(p),
           widgets: {
             ...p.widgets,
             order: nextOrder(p.widgets?.order),
@@ -565,6 +643,7 @@ export function MemberWidgetsPanel({
       case "countdown":
         onPatch((p) => ({
           ...p,
+          customCanvas: withUnhide(p),
           widgets: {
             ...p.widgets,
             order: nextOrder(p.widgets?.order),
@@ -575,6 +654,7 @@ export function MemberWidgetsPanel({
       case "spotify":
         onPatch((p) => ({
           ...p,
+          customCanvas: withUnhide(p),
           discord: { ...p.discord, showSpotify: next },
           widgets: { ...p.widgets, order: nextOrder(p.widgets?.order) },
         }));
@@ -582,6 +662,7 @@ export function MemberWidgetsPanel({
       case "visualizer":
         onPatch((p) => ({
           ...p,
+          customCanvas: withUnhide(p),
           widgets: {
             ...p.widgets,
             order: nextOrder(p.widgets?.order),
@@ -597,6 +678,7 @@ export function MemberWidgetsPanel({
       case "milestone":
         onPatch((p) => ({
           ...p,
+          customCanvas: withUnhide(p),
           widgets: {
             ...p.widgets,
             order: nextOrder(p.widgets?.order),
@@ -620,6 +702,7 @@ export function MemberWidgetsPanel({
           const prevCard = p.widgets?.platformCards?.[k];
           return {
             ...p,
+            customCanvas: withUnhide(p),
             widgets: {
               ...p.widgets,
               order: nextOrder(p.widgets?.order),
@@ -1219,7 +1302,7 @@ export function MemberWidgetsPanel({
 
           <div className="space-y-2">
             <div className="flex items-center gap-3">
-              <span className="w-9 h-9 rounded-xl border border-white/[0.08] bg-white/[0.03] flex items-center justify-center shrink-0">
+              <span className="shrink-0">
                 {renderWidgetIcon(selectedMeta)}
               </span>
               <div className="min-w-0">
@@ -1288,49 +1371,73 @@ export function MemberWidgetsPanel({
           return (
             <div className="space-y-5">
               {/* Handle + Sync Live */}
-              <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
-                <div className="sm:col-span-5">
+              {pKey === "minecraft" ? (
+                <div>
                   <label className="block text-[11px] text-zinc-400 mb-1">
-                    {pKey === "minecraft" ? "Minecraft Username" : "Username / Handle"}
+                    Minecraft username
                   </label>
                   <input
                     className="dl-input text-xs"
-                    placeholder={pKey === "minecraft" ? "e.g. Notch" : `Enter ${selectedMeta.title} handle`}
+                    placeholder="e.g. Notch"
                     value={card.handle}
-                    onChange={(e) => patchPlatformCard(pKey, { handle: e.target.value })}
+                    onChange={(e) =>
+                      patchPlatformCard(pKey, {
+                        handle: e.target.value,
+                        displayName: "",
+                        subtitle: "",
+                        statsText: "",
+                        url: "",
+                      })
+                    }
                   />
                 </div>
-                <div className="sm:col-span-4">
-                  <label className="block text-[11px] text-zinc-400 mb-1">
-                    Display Name (optional)
-                  </label>
-                  <input
-                    className="dl-input text-xs"
-                    placeholder="Custom label"
-                    value={card.displayName}
-                    onChange={(e) => patchPlatformCard(pKey, { displayName: e.target.value })}
-                  />
-                </div>
-                <div className="sm:col-span-3">
-                  <button
-                    type="button"
-                    disabled={syncingStat || !card.handle.trim()}
-                    onClick={() => void syncLiveStats(pKey, card.handle, pKey)}
-                    className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-white text-black hover:bg-zinc-200 text-xs font-semibold transition disabled:opacity-40 cursor-pointer"
-                  >
-                    {syncingStat ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <RefreshCw className="w-3.5 h-3.5" />
-                    )}
-                    <span>Sync Live</span>
-                  </button>
-                </div>
-              </div>
-              {syncMessage && (
-                <div className="text-[11px] font-mono text-zinc-300 bg-white/[0.04] border border-white/[0.08] rounded-lg px-3 py-2">
-                  {syncMessage}
-                </div>
+              ) : (
+                <>
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
+                    <div className="sm:col-span-5">
+                      <label className="block text-[11px] text-zinc-400 mb-1">
+                        Username / Handle
+                      </label>
+                      <input
+                        className="dl-input text-xs"
+                        placeholder={`Enter ${selectedMeta.title} handle`}
+                        value={card.handle}
+                        onChange={(e) => patchPlatformCard(pKey, { handle: e.target.value })}
+                      />
+                    </div>
+                    <div className="sm:col-span-4">
+                      <label className="block text-[11px] text-zinc-400 mb-1">
+                        Display Name (optional)
+                      </label>
+                      <input
+                        className="dl-input text-xs"
+                        placeholder="Custom label"
+                        value={card.displayName}
+                        onChange={(e) => patchPlatformCard(pKey, { displayName: e.target.value })}
+                      />
+                    </div>
+                    <div className="sm:col-span-3">
+                      <button
+                        type="button"
+                        disabled={syncingStat || !card.handle.trim()}
+                        onClick={() => void syncLiveStats(pKey, card.handle, pKey)}
+                        className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-white text-black hover:bg-zinc-200 text-xs font-semibold transition disabled:opacity-40 cursor-pointer"
+                      >
+                        {syncingStat ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <RefreshCw className="w-3.5 h-3.5" />
+                        )}
+                        <span>Sync Live</span>
+                      </button>
+                    </div>
+                  </div>
+                  {syncMessage && (
+                    <div className="text-[11px] font-mono text-zinc-300 bg-white/[0.04] border border-white/[0.08] rounded-lg px-3 py-2">
+                      {syncMessage}
+                    </div>
+                  )}
+                </>
               )}
 
               {/* WIDGET STYLE PICKER (Default / Minimal / Anchor — Photo 2 monochrome) */}
@@ -1475,6 +1582,28 @@ export function MemberWidgetsPanel({
                         </div>
                       </div>
 
+                      <label className="block space-y-1.5">
+                        <div className="flex items-center justify-between text-[11px] text-zinc-400">
+                          <span>Character size</span>
+                          <span className="font-mono text-zinc-300">
+                            {Math.round(card.characterSize ?? 200)}px
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={80}
+                          max={420}
+                          step={4}
+                          value={Math.round(card.characterSize ?? 200)}
+                          onChange={(e) =>
+                            patchPlatformCard(pKey, {
+                              characterSize: Number(e.target.value),
+                            })
+                          }
+                          className="w-full accent-white cursor-pointer"
+                        />
+                      </label>
+
                       {pKey !== "roblox" && (
                         <>
                           <div className="space-y-1.5">
@@ -1542,7 +1671,7 @@ export function MemberWidgetsPanel({
                   {
                     id: "identity",
                     title: "Identity",
-                    badge: card.showIdentity ? "Visible" : "Hidden",
+                    badge: card.showName !== false ? "Visible" : "Hidden",
                     content: (
                       <div className="space-y-2.5">
                         <PanelToggleRow
@@ -1555,101 +1684,133 @@ export function MemberWidgetsPanel({
                           checked={card.showName !== false}
                           onChange={(checked) => patchPlatformCard(pKey, { showName: checked })}
                         />
-                        <PanelToggleRow
-                          label="Subtitle"
-                          checked={card.showSubtitle !== false}
-                          onChange={(checked) => patchPlatformCard(pKey, { showSubtitle: checked })}
-                        />
-                        <PanelToggleRow
-                          label="Show @handle / identity line"
-                          checked={card.showIdentity}
-                          onChange={(checked) => patchPlatformCard(pKey, { showIdentity: checked })}
-                        />
-                      </div>
-                    ),
-                  },
-                  {
-                    id: "stats",
-                    title: "Stats",
-                    badge: card.showStats
-                      ? (["youtube", "twitch", "github", "roblox"].includes(pKey) && card.autoSyncStats !== false
-                        ? "Auto"
-                        : card.statsText || "Manual")
-                      : "Hidden",
-                    content: (
-                      <div className="space-y-2.5">
-                        <div
-                          onClick={() => patchPlatformCard(pKey, { showStats: !card.showStats })}
-                          className="flex items-center justify-between text-xs text-zinc-300 cursor-pointer"
-                        >
-                          <span>Show stats line</span>
-                          <StudioCheckbox
-                            checked={card.showStats}
-                            onChange={(checked) => patchPlatformCard(pKey, { showStats: checked })}
-                          />
-                        </div>
-                        {["youtube", "twitch", "github", "roblox"].includes(pKey) && (
-                          <label className="flex items-center justify-between gap-3 text-xs text-zinc-300 cursor-pointer">
-                            <span>Update follower count automatically</span>
-                            <StudioCheckbox
-                              checked={card.autoSyncStats !== false}
-                              onChange={(checked) => patchPlatformCard(pKey, { autoSyncStats: checked })}
-                            />
-                          </label>
-                        )}
-                        {(!["youtube", "twitch", "github", "roblox"].includes(pKey) || card.autoSyncStats === false) && (
-                          <input
-                            className="dl-input text-xs"
-                            placeholder="Manual stats text"
-                            value={card.statsText}
-                            onChange={(e) => patchPlatformCard(pKey, { statsText: e.target.value })}
-                          />
-                        )}
-                        <div className="space-y-2.5 pt-2 border-t border-white/[0.06]">
-                          <PanelToggleRow
-                            label={pKey === "roblox" ? "Followers" : "Followers / subscribers"}
-                            checked={card.showFollowers !== false}
-                            onChange={(checked) => patchPlatformCard(pKey, { showFollowers: checked })}
-                          />
-                          {["roblox", "github", "youtube"].includes(pKey) && (
+                        {pKey !== "minecraft" && (
+                          <>
                             <PanelToggleRow
-                              label={platformSecondaryLabel(pKey)}
-                              checked={card.showFriends !== false}
-                              onChange={(checked) => patchPlatformCard(pKey, { showFriends: checked })}
+                              label="Subtitle"
+                              checked={card.showSubtitle !== false}
+                              onChange={(checked) => patchPlatformCard(pKey, { showSubtitle: checked })}
                             />
-                          )}
-                          {(pKey === "roblox" || pKey === "youtube") && (
-                            <>
-                              <PanelToggleRow
-                                label="Joined / creation date"
-                                checked={card.showJoined !== false}
-                                onChange={(checked) => patchPlatformCard(pKey, { showJoined: checked })}
-                              />
-                              <PanelToggleRow
-                                label="Description / bio"
-                                checked={card.showDescription !== false}
-                                onChange={(checked) => patchPlatformCard(pKey, { showDescription: checked })}
-                              />
-                            </>
-                          )}
-                          {pKey === "roblox" && (
-                            <>
-                              <PanelToggleRow
-                                label="Following count"
-                                checked={card.showFollowing !== false}
-                                onChange={(checked) => patchPlatformCard(pKey, { showFollowing: checked })}
-                              />
-                              <PanelToggleRow
-                                label="Verified badge"
-                                checked={card.showVerified !== false}
-                                onChange={(checked) => patchPlatformCard(pKey, { showVerified: checked })}
-                              />
-                            </>
-                          )}
-                        </div>
+                            <PanelToggleRow
+                              label="Show @handle / identity line"
+                              checked={card.showIdentity}
+                              onChange={(checked) => patchPlatformCard(pKey, { showIdentity: checked })}
+                            />
+                          </>
+                        )}
                       </div>
                     ),
                   },
+                  ...(pKey !== "minecraft"
+                    ? [
+                        {
+                          id: "stats",
+                          title: "Stats",
+                          badge: card.showStats
+                            ? ["youtube", "twitch", "github", "roblox"].includes(pKey) &&
+                              card.autoSyncStats !== false
+                              ? "Auto"
+                              : card.statsText || "Manual"
+                            : "Hidden",
+                          content: (
+                            <div className="space-y-2.5">
+                              <div
+                                onClick={() =>
+                                  patchPlatformCard(pKey, { showStats: !card.showStats })
+                                }
+                                className="flex items-center justify-between text-xs text-zinc-300 cursor-pointer"
+                              >
+                                <span>Show stats line</span>
+                                <StudioCheckbox
+                                  checked={card.showStats}
+                                  onChange={(checked) =>
+                                    patchPlatformCard(pKey, { showStats: checked })
+                                  }
+                                />
+                              </div>
+                              {["youtube", "twitch", "github", "roblox"].includes(pKey) && (
+                                <label className="flex items-center justify-between gap-3 text-xs text-zinc-300 cursor-pointer">
+                                  <span>Update follower count automatically</span>
+                                  <StudioCheckbox
+                                    checked={card.autoSyncStats !== false}
+                                    onChange={(checked) =>
+                                      patchPlatformCard(pKey, { autoSyncStats: checked })
+                                    }
+                                  />
+                                </label>
+                              )}
+                              {(!["youtube", "twitch", "github", "roblox"].includes(pKey) ||
+                                card.autoSyncStats === false) && (
+                                <input
+                                  className="dl-input text-xs"
+                                  placeholder="Manual stats text"
+                                  value={card.statsText}
+                                  onChange={(e) =>
+                                    patchPlatformCard(pKey, { statsText: e.target.value })
+                                  }
+                                />
+                              )}
+                              {!["steam", "valorant", "lastfm"].includes(pKey) && (
+                                <div className="space-y-2.5 pt-2 border-t border-white/[0.06]">
+                                  <PanelToggleRow
+                                    label={pKey === "roblox" ? "Followers" : "Followers / subscribers"}
+                                    checked={card.showFollowers !== false}
+                                    onChange={(checked) =>
+                                      patchPlatformCard(pKey, { showFollowers: checked })
+                                    }
+                                  />
+                                  {["roblox", "github", "youtube"].includes(pKey) && (
+                                    <PanelToggleRow
+                                      label={platformSecondaryLabel(pKey)}
+                                      checked={card.showFriends !== false}
+                                      onChange={(checked) =>
+                                        patchPlatformCard(pKey, { showFriends: checked })
+                                      }
+                                    />
+                                  )}
+                                  {(pKey === "roblox" || pKey === "youtube") && (
+                                    <>
+                                      <PanelToggleRow
+                                        label="Joined / creation date"
+                                        checked={card.showJoined !== false}
+                                        onChange={(checked) =>
+                                          patchPlatformCard(pKey, { showJoined: checked })
+                                        }
+                                      />
+                                      <PanelToggleRow
+                                        label="Description / bio"
+                                        checked={card.showDescription !== false}
+                                        onChange={(checked) =>
+                                          patchPlatformCard(pKey, { showDescription: checked })
+                                        }
+                                      />
+                                    </>
+                                  )}
+                                  {pKey === "roblox" && (
+                                    <>
+                                      <PanelToggleRow
+                                        label="Following count"
+                                        checked={card.showFollowing !== false}
+                                        onChange={(checked) =>
+                                          patchPlatformCard(pKey, { showFollowing: checked })
+                                        }
+                                      />
+                                      <PanelToggleRow
+                                        label="Verified badge"
+                                        checked={card.showVerified !== false}
+                                        onChange={(checked) =>
+                                          patchPlatformCard(pKey, { showVerified: checked })
+                                        }
+                                      />
+                                    </>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          ),
+                        },
+                      ]
+                    : []),
                   {
                     id: "button",
                     title: "Button & Link",
@@ -1701,20 +1862,29 @@ export function MemberWidgetsPanel({
                             );
                           })}
                         </div>
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        {pKey !== "minecraft" ? (
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            <input
+                              className="dl-input text-xs"
+                              placeholder="Button text"
+                              value={card.buttonLabel}
+                              onChange={(e) => patchPlatformCard(pKey, { buttonLabel: e.target.value })}
+                            />
+                            <input
+                              className="dl-input font-mono text-xs"
+                              placeholder="https://..."
+                              value={card.url}
+                              onChange={(e) => patchPlatformCard(pKey, { url: e.target.value })}
+                            />
+                          </div>
+                        ) : cardActionMode === "button" ? (
                           <input
                             className="dl-input text-xs"
                             placeholder="Button text"
                             value={card.buttonLabel}
                             onChange={(e) => patchPlatformCard(pKey, { buttonLabel: e.target.value })}
                           />
-                          <input
-                            className="dl-input font-mono text-xs"
-                            placeholder="https://..."
-                            value={card.url}
-                            onChange={(e) => patchPlatformCard(pKey, { url: e.target.value })}
-                          />
-                        </div>
+                        ) : null}
                         {cardActionMode === "button" && card.showButton && (
                           <div className="border-t border-white/[0.06] pt-3 space-y-3">
                             <div

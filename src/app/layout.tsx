@@ -61,6 +61,12 @@ export default function RootLayout({
       lang="en"
       className={`dark ${outfit.variable} ${plusJakarta.variable} ${spaceGrotesk.variable} ${inter.variable} ${syne.variable} ${jetbrains.variable}`}
     >
+      <head>
+        <link rel="preconnect" href="https://w.soundcloud.com" crossOrigin="anonymous" />
+        <link rel="preconnect" href="https://api-widget.soundcloud.com" crossOrigin="anonymous" />
+        <link rel="dns-prefetch" href="https://cf-hls-media.sndcdn.com" />
+        <link rel="dns-prefetch" href="https://cf-media.sndcdn.com" />
+      </head>
       <body className="min-h-screen bg-black text-[#f4f4f6] antialiased">
         {children}
       </body>

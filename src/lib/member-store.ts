@@ -502,6 +502,7 @@ export async function createMemberAccount(opts: {
     music: {
       ...DEFAULT_PROFILE_CONFIG.music,
       showPlayer: false,
+      playerStyle: "invisible",
     },
     seo: {
       ...DEFAULT_PROFILE_CONFIG.seo,
@@ -851,6 +852,7 @@ export async function findOrCreateOAuthMember(opts: {
     music: {
       ...DEFAULT_PROFILE_CONFIG.music,
       showPlayer: false,
+      playerStyle: "invisible",
     },
     discord: {
       ...DEFAULT_PROFILE_CONFIG.discord,

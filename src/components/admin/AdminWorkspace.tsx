@@ -293,11 +293,16 @@ export function AdminWorkspace(initial: BootstrapProps) {
         };
         patch((p) => {
           const existing = (p.music.embedTracks ?? []).filter((t) => t.url.trim().length > 0);
+          const existingUploads = p.music.playlists.reduce((n, pl) => n + pl.tracks.length, 0);
+          const hadNoTracks =
+            existing.length + existingUploads + (p.music.embedUrl?.trim() && existing.length === 0 ? 1 : 0) === 0;
           const merged = [...existing, newEntry].slice(0, 50);
           return {
             ...p,
             music: {
               ...p.music,
+              showPlayer: true,
+              playerStyle: hadNoTracks ? "invisible" : (p.music.playerStyle ?? "invisible"),
               sourceMode: "embed",
               embedTracks: merged,
               embedUrl: merged[0]?.url ?? "",
@@ -335,11 +340,16 @@ export function AdminWorkspace(initial: BootstrapProps) {
       }>;
       patch((p) => {
         const existing = (p.music.embedTracks ?? []).filter((t) => t.url.trim().length > 0);
+        const existingUploads = p.music.playlists.reduce((n, pl) => n + pl.tracks.length, 0);
+        const hadNoTracks =
+          existing.length + existingUploads + (p.music.embedUrl?.trim() && existing.length === 0 ? 1 : 0) === 0;
         const merged = [...existing, ...imported].slice(0, 50);
         return {
           ...p,
           music: {
             ...p.music,
+            showPlayer: true,
+            playerStyle: hadNoTracks ? "invisible" : (p.music.playerStyle ?? "invisible"),
             sourceMode: "embed",
             embedTracks: merged,
             embedUrl: merged[0]?.url ?? "",
@@ -381,6 +391,10 @@ export function AdminWorkspace(initial: BootstrapProps) {
         order: activePlaylist.tracks.length,
       };
       patch((p) => {
+        const existingEmbeds = (p.music.embedTracks ?? []).filter((t) => t.url.trim().length > 0).length;
+        const existingUploads = p.music.playlists.reduce((n, pl) => n + pl.tracks.length, 0);
+        const hadNoTracks =
+          existingEmbeds + existingUploads + (p.music.embedUrl?.trim() && existingEmbeds === 0 ? 1 : 0) === 0;
         const playlists =
           p.music.playlists.length > 0
             ? p.music.playlists.map((pl) =>
@@ -403,6 +417,8 @@ export function AdminWorkspace(initial: BootstrapProps) {
           ...p,
           music: {
             ...p.music,
+            showPlayer: true,
+            playerStyle: hadNoTracks ? "invisible" : (p.music.playerStyle ?? "invisible"),
             sourceMode: "upload",
             playlists,
           },
@@ -2458,7 +2474,18 @@ export function AdminWorkspace(initial: BootstrapProps) {
                   },
                 };
               });
-            const ps = config.music.playerStyle ?? "dock";
+            const ps = config.music.playerStyle ?? "invisible";
+            const styleLabels: Record<string, string> = {
+              invisible: "Background Audio",
+              "volume-only": "Volume Only",
+              "controls-only": "Controls Only",
+              mini: "Compact Player",
+              vinyl: "Vinyl Player",
+              lyrics: "Lyrics Player",
+              dock: "Playlist Player",
+              waveform: "Waveform Player",
+              marquee: "Marquee Player",
+            };
 
             const fetchEmbedMetaForTrack = (rawUrl: string, targetId: string) => {
               const trimmed = rawUrl.trim();
@@ -2487,18 +2514,107 @@ export function AdminWorkspace(initial: BootstrapProps) {
                 .catch(() => {});
             };
 
+            const styleCfg = config.music.styleSettings?.[ps] ?? {};
+            const updateStyleSetting = (next: {
+              radius?: number;
+              playerGap?: number;
+              showScrubber?: boolean;
+              showVisualizer?: boolean;
+              showPlaylistHeader?: boolean;
+              startCollapsed?: boolean;
+            }) =>
+              patch((p) => ({
+                ...p,
+                music: {
+                  ...p.music,
+                  ...(next.playerGap !== undefined ? { playerGap: next.playerGap } : {}),
+                  ...(next.showScrubber !== undefined ? { showScrubber: next.showScrubber } : {}),
+                  ...(next.showVisualizer !== undefined ? { showVisualizer: next.showVisualizer } : {}),
+                  ...(next.showPlaylistHeader !== undefined
+                    ? { showPlaylistHeader: next.showPlaylistHeader }
+                    : {}),
+                  ...(next.startCollapsed !== undefined ? { startCollapsed: next.startCollapsed } : {}),
+                  ...(next.radius !== undefined
+                    ? {
+                        style: {
+                          ...(p.music.style ?? {}),
+                          ...(!musicCoverArtActive ? { matchMain: true } : {}),
+                          radius: next.radius,
+                        },
+                      }
+                    : {}),
+                  styleSettings: {
+                    ...(p.music.styleSettings ?? {}),
+                    [ps]: {
+                      ...(p.music.styleSettings?.[ps] ?? {}),
+                      ...next,
+                    },
+                  },
+                },
+              }));
+
+            const showRadius = ps !== "volume-only";
+            const radiusVal =
+              styleCfg.radius ?? config.music.style?.radius ?? config.appearance.borderRadius;
+            const radiusPct = Math.round((Math.max(0, Math.min(40, radiusVal)) / 40) * 100);
+            const gapVal = Math.max(
+              0,
+              Math.min(120, Math.round(styleCfg.playerGap ?? config.music.playerGap ?? 16))
+            );
+            const gapPct = Math.round((gapVal / 120) * 100);
+            const scrubberOn = styleCfg.showScrubber ?? config.music.showScrubber ?? true;
+            const visualizerOn = styleCfg.showVisualizer ?? config.music.showVisualizer ?? true;
+            const headerOn = styleCfg.showPlaylistHeader ?? config.music.showPlaylistHeader ?? true;
+            const collapsedOn = styleCfg.startCollapsed ?? config.music.startCollapsed ?? false;
+            const hasScrubberOpt = ps === "mini" || ps === "vinyl" || ps === "lyrics" || ps === "dock";
+            const hasVisualizerOpt = ps === "mini" || ps === "waveform";
+            const hasPlaylistOpts = ps === "dock";
+            const hasToggleRow = hasScrubberOpt || hasVisualizerOpt || hasPlaylistOpts;
+            const compactLayout = config.appearance.layout === "compact";
+            const currentPos = config.music.playerPosition ?? "bottom-left";
+            const effectivePos = compactLayout && currentPos === "inline" ? "bottom-left" : currentPos;
+            const volPct = Math.round(activePlaylist.defaultVolume * 100);
+
             return (
-              <div className={`space-y-6 ${!isOwner ? "max-w-6xl mx-auto" : ""}`}>
-                {/* Top Header */}
-                <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-1">
+              <div className="max-w-6xl mx-auto space-y-4">
+                {/* Top Header — matches /overview rhythm */}
+                <div className="flex flex-wrap items-end justify-between gap-3">
                   <div>
-                    <h2 className="font-brand text-3xl sm:text-4xl font-semibold tracking-tight text-white">
+                    <h2 className="font-brand text-2xl sm:text-3xl font-medium tracking-tight text-white">
                       Music
                     </h2>
+                    {activeTrackCount > 0 && (
+                      <div className="mt-1 flex items-center gap-2 text-xs text-zinc-500">
+                        <span className="tabular-nums">
+                          {activeTrackCount} {activeTrackCount === 1 ? "track" : "tracks"}
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span>{styleLabels[ps] ?? ps}</span>
+                      </div>
+                    )}
                   </div>
+                  {(activeTrackCount > 0 || musicAddOpen) && (
+                    <button
+                      type="button"
+                      onClick={() => setMusicAddOpen((v) => !v)}
+                      className="inline-flex items-center gap-2 h-9 px-4 rounded-xl bg-white hover:bg-zinc-200 text-black text-xs font-semibold transition cursor-pointer shrink-0 whitespace-nowrap"
+                    >
+                      {musicAddOpen ? (
+                        <>
+                          <X className="w-3.5 h-3.5" />
+                          <span>Close</span>
+                        </>
+                      ) : (
+                        <>
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>Add track</span>
+                        </>
+                      )}
+                    </button>
+                  )}
                 </div>
 
-                {/* 1. Tracks */}
+                {/* Empty State */}
                 {activeTrackCount === 0 && !musicAddOpen ? (
                   <div className="min-h-[calc(100vh-240px)] flex items-center justify-center">
                     <section className="ios-card dl-music-card relative overflow-hidden w-full max-w-4xl p-8 sm:p-10 flex items-center justify-between gap-6">
@@ -2516,7 +2632,7 @@ export function AdminWorkspace(initial: BootstrapProps) {
                             No tracks in your library
                           </h3>
                           <p className="text-sm text-zinc-400 leading-relaxed">
-                            Paste a Spotify, SoundCloud, or YouTube link, or upload an MP3, WAV, or OGG file. Player styles and playback settings unlock once you add your first track.
+                            Paste a Spotify, SoundCloud, or YouTube link, or upload an MP3, WAV, or OGG file. Tracks play as Background Audio by default until you pick a player style.
                           </p>
                         </div>
 
@@ -2594,972 +2710,892 @@ export function AdminWorkspace(initial: BootstrapProps) {
                     </section>
                   </div>
                 ) : (
-                <section className="ios-card dl-music-card p-6 sm:p-7 space-y-5">
-                  <div className="flex flex-wrap items-center justify-between gap-4">
-                    <div className="min-w-0">
-                      <h3 className="text-base font-semibold text-white">Tracks</h3>
-                      <p className="text-[13px] text-zinc-400 mt-0.5">
-                        Add links from Spotify, SoundCloud, or YouTube, or upload audio files.
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setMusicAddOpen((v) => !v)}
-                      className="inline-flex items-center gap-2 h-10 px-4 rounded-xl bg-white hover:bg-zinc-200 text-black text-xs font-semibold transition cursor-pointer shrink-0"
-                    >
-                      {musicAddOpen ? (
-                        <>
-                          <X className="w-4 h-4" />
-                          <span>Close</span>
-                        </>
-                      ) : (
-                        <>
-                          <Plus className="w-4 h-4" />
-                          <span>Add track</span>
-                        </>
-                      )}
-                    </button>
-                  </div>
-
-                  {/* Add Track Container — Unified split bar with aligned control row */}
-                  {musicAddOpen && (
-                    <div className="dl-studio-subcard rounded-2xl grid grid-cols-1 lg:grid-cols-[1.3fr_1fr] divide-y lg:divide-y-0 lg:divide-x divide-white/[0.08] overflow-hidden">
-                      {/* Left: Link */}
-                      <div className="p-5 space-y-2.5">
-                        <div className="flex items-center justify-between gap-2">
-                          <label className="text-sm font-medium text-white">Add from link</label>
-                          <div className="flex items-center gap-2">
-                            {!hasPremium && (
-                              <span className="inline-flex items-center gap-1 text-[11px] font-medium text-zinc-400 mr-1">
-                                <Lock className="w-3 h-3" />
-                                Premium
-                              </span>
-                            )}
-                            <SocialPlatformIcon platform="spotify" colored className="w-4 h-4 opacity-90" />
-                            <SocialPlatformIcon platform="soundcloud" colored className="w-4 h-4 opacity-90" />
-                            <SocialPlatformIcon platform="youtube" colored className="w-4 h-4 opacity-90" />
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          <div className="relative flex-1 min-w-0">
-                            <Link2 className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-500" />
-                            <input
-                              className="dl-input h-10 text-sm !pl-9 w-full"
-                              disabled={!hasPremium || importingPlaylist}
-                              placeholder="Paste a Spotify, SoundCloud, or YouTube link"
-                              value={playlistImportUrl}
-                              onChange={(e) => setPlaylistImportUrl(e.target.value)}
-                              onKeyDown={(e) => {
-                                if (e.key === "Enter") {
-                                  e.preventDefault();
-                                  void handleImportPlaylist();
-                                }
-                              }}
-                            />
-                          </div>
-                          <button
-                            type="button"
-                            disabled={!hasPremium || importingPlaylist || !playlistImportUrl.trim()}
-                            onClick={() => void handleImportPlaylist()}
-                            className="inline-flex items-center justify-center gap-1.5 h-10 px-4 rounded-xl bg-white hover:bg-zinc-200 text-black text-xs font-semibold transition disabled:opacity-40 cursor-pointer shrink-0"
-                          >
-                            {importingPlaylist ? (
-                              <Loader2 className="w-4 h-4 animate-spin" />
-                            ) : (
-                              <Plus className="w-4 h-4" />
-                            )}
-                            <span>{importingPlaylist ? "Adding..." : "Add"}</span>
-                          </button>
-                        </div>
-                        <p className="text-xs text-zinc-500">
-                          Tracks or playlists from Spotify, SoundCloud, and YouTube
-                        </p>
-                      </div>
-
-                      {/* Right: Upload */}
-                      <div className="p-5 space-y-2.5">
-                        <div className="flex items-center justify-between gap-2">
-                          <label className="text-sm font-medium text-white">Upload audio</label>
-                          <span className="font-mono text-[11px] text-zinc-500">MP3, WAV, M4A, OGG</span>
-                        </div>
-                        <input
-                          ref={musicFileInputRef}
-                          type="file"
-                          accept="audio/*"
-                          className="hidden"
-                          onChange={(e) => {
-                            const f = e.target.files?.[0];
-                            if (f) void handleDirectAudioUpload(f);
-                            e.target.value = "";
-                          }}
-                        />
-                        <div
-                          role="button"
-                          tabIndex={0}
-                          onClick={() => !musicUploading && musicFileInputRef.current?.click()}
-                          onKeyDown={(e) => {
-                            if ((e.key === "Enter" || e.key === " ") && !musicUploading) {
-                              e.preventDefault();
-                              musicFileInputRef.current?.click();
-                            }
-                          }}
-                          onDragOver={(e) => {
-                            e.preventDefault();
-                            if (!musicDragOver) setMusicDragOver(true);
-                          }}
-                          onDragLeave={() => setMusicDragOver(false)}
-                          onDrop={(e) => {
-                            e.preventDefault();
-                            setMusicDragOver(false);
-                            const f = e.dataTransfer.files?.[0];
-                            if (f && !musicUploading) void handleDirectAudioUpload(f);
-                          }}
-                          className={`h-10 rounded-xl border border-dashed px-3.5 flex items-center justify-center gap-2 transition cursor-pointer ${
-                            musicDragOver
-                              ? "border-white/40 bg-white/[0.06]"
-                              : "border-white/[0.14] bg-white/[0.02] hover:border-white/25 hover:bg-white/[0.04]"
-                          }`}
-                        >
-                          {musicUploading ? (
-                            <Loader2 className="w-4 h-4 text-zinc-300 animate-spin shrink-0" />
-                          ) : (
-                            <Upload className="w-4 h-4 text-zinc-400 shrink-0" />
-                          )}
-                          <span className="text-xs font-medium text-zinc-200 truncate">
-                            {musicUploading
-                              ? musicUploadPct !== null
-                                ? `Uploading ${musicUploadPct}%...`
-                                : "Uploading audio..."
-                              : "Click to upload or drag and drop"}
-                          </span>
-                        </div>
-                        <p className="text-xs text-zinc-500">
-                          Drop a local audio file here to add it directly
-                        </p>
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Unified Track List — Links + Uploads together */}
-                  {activeTrackCount > 0 && (
-                    <div className="dl-studio-subcard rounded-2xl divide-y divide-white/[0.07] overflow-hidden">
-                      {validEmbedTracks.map((et, idx) => {
-                        const parsed = parseMusicEmbedUrl(et.url.trim());
-                        const isEditing = editingMusicTrackId === et.id;
-                        return (
-                          <div key={et.id}>
-                            <div className="px-4 py-3.5 flex items-center justify-between gap-4 hover:bg-white/[0.02] transition">
-                              <div className="flex items-center gap-3.5 min-w-0 flex-1">
-                                {et.coverUrl ? (
-                                  <img
-                                    src={et.coverUrl}
-                                    alt={et.title || "Track cover"}
-                                    className="w-11 h-11 rounded-xl object-cover border border-white/10 shrink-0"
-                                  />
-                                ) : (
-                                  <div className="w-11 h-11 rounded-xl bg-white/[0.04] border border-white/[0.08] flex items-center justify-center shrink-0">
-                                    {parsed ? (
-                                      <SocialPlatformIcon platform={parsed.provider} colored className="w-4 h-4" />
-                                    ) : (
-                                      <Music className="w-4 h-4 text-zinc-500" />
-                                    )}
-                                  </div>
-                                )}
-                                <div className="min-w-0 flex-1">
-                                  <div className="text-sm font-medium text-white truncate">
-                                    {et.title?.trim() || parsed?.label || `Track ${idx + 1}`}
-                                  </div>
-                                  <div className="flex items-center gap-1.5 text-xs text-zinc-400 truncate mt-0.5">
-                                    {parsed && (
-                                      <SocialPlatformIcon
-                                        platform={parsed.provider}
-                                        colored
-                                        className="w-3.5 h-3.5 shrink-0"
-                                      />
-                                    )}
-                                    <span className="truncate">
-                                      {et.artist?.trim() || parsed?.label || et.url}
-                                    </span>
-                                  </div>
-                                </div>
-                              </div>
-
-                              <div className="flex items-center gap-1 shrink-0">
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setEditingMusicTrackId((cur) => (cur === et.id ? null : et.id))
-                                  }
-                                  className={`w-8 h-8 rounded-lg flex items-center justify-center transition cursor-pointer ${
-                                    isEditing
-                                      ? "bg-white/10 text-white"
-                                      : "text-zinc-400 hover:text-white hover:bg-white/[0.06]"
-                                  }`}
-                                  title="Edit track"
-                                >
-                                  <SlidersHorizontal className="w-4 h-4" />
-                                </button>
-                                {validEmbedTracks.length > 1 && (
-                                  <>
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        if (idx <= 0) return;
-                                        patch((p) => {
-                                          const list = [...validEmbedTracks];
-                                          [list[idx - 1], list[idx]] = [list[idx], list[idx - 1]];
-                                          return {
-                                            ...p,
-                                            music: { ...p.music, embedTracks: list, embedUrl: list[0]?.url ?? "" },
-                                          };
-                                        });
-                                      }}
-                                      className="w-8 h-8 rounded-lg flex items-center justify-center text-zinc-400 hover:text-white hover:bg-white/[0.06] cursor-pointer"
-                                      title="Move up"
-                                    >
-                                      <ChevronUp className="w-4 h-4" />
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        if (idx >= validEmbedTracks.length - 1) return;
-                                        patch((p) => {
-                                          const list = [...validEmbedTracks];
-                                          [list[idx], list[idx + 1]] = [list[idx + 1], list[idx]];
-                                          return {
-                                            ...p,
-                                            music: { ...p.music, embedTracks: list, embedUrl: list[0]?.url ?? "" },
-                                          };
-                                        });
-                                      }}
-                                      className="w-8 h-8 rounded-lg flex items-center justify-center text-zinc-400 hover:text-white hover:bg-white/[0.06] cursor-pointer"
-                                      title="Move down"
-                                    >
-                                      <ChevronDown className="w-4 h-4" />
-                                    </button>
-                                  </>
-                                )}
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    if (editingMusicTrackId === et.id) setEditingMusicTrackId(null);
-                                    patch((p) => {
-                                      const list = validEmbedTracks.filter((item) => item.id !== et.id);
-                                      return {
-                                        ...p,
-                                        music: {
-                                          ...p.music,
-                                          embedTracks: list,
-                                          embedUrl: list[0]?.url ?? "",
-                                        },
-                                      };
-                                    });
-                                  }}
-                                  className="w-8 h-8 rounded-lg flex items-center justify-center text-zinc-400 hover:text-white hover:bg-white/[0.08] transition cursor-pointer"
-                                  title="Remove track"
-                                >
-                                  <Trash2 className="w-4 h-4" />
-                                </button>
-                              </div>
-                            </div>
-
-                            {isEditing && (
-                              <div className="px-4 pb-4 pt-3.5 bg-white/[0.015] border-t border-white/[0.06] space-y-3">
-                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                                  <input
-                                    className="dl-input text-sm !py-2"
-                                    placeholder="Track title"
-                                    value={et.title}
-                                    onChange={(e) => {
-                                      const val = e.target.value;
-                                      patch((p) => {
-                                        const list = validEmbedTracks.map((item) =>
-                                          item.id === et.id ? { ...item, title: val } : item
-                                        );
-                                        return {
-                                          ...p,
-                                          music: { ...p.music, embedTracks: list, embedUrl: list[0]?.url ?? "" },
-                                        };
-                                      });
-                                    }}
-                                  />
-                                  <input
-                                    className="dl-input text-sm !py-2"
-                                    placeholder="Artist name"
-                                    value={et.artist ?? ""}
-                                    onChange={(e) => {
-                                      const val = e.target.value;
-                                      patch((p) => {
-                                        const list = validEmbedTracks.map((item) =>
-                                          item.id === et.id ? { ...item, artist: val } : item
-                                        );
-                                        return {
-                                          ...p,
-                                          music: { ...p.music, embedTracks: list, embedUrl: list[0]?.url ?? "" },
-                                        };
-                                      });
-                                    }}
-                                  />
-                                </div>
-                                <input
-                                  className="dl-input font-mono text-xs !py-2.5 w-full"
-                                  placeholder="https://open.spotify.com/track/... or soundcloud.com/..."
-                                  value={et.url}
-                                  onChange={(e) => {
-                                    const val = e.target.value;
-                                    patch((p) => {
-                                      const list = validEmbedTracks.map((item) =>
-                                        item.id === et.id ? { ...item, url: val } : item
-                                      );
-                                      return {
-                                        ...p,
-                                        music: { ...p.music, embedTracks: list, embedUrl: list[0]?.url ?? "" },
-                                      };
-                                    });
-                                    fetchEmbedMetaForTrack(val, et.id);
-                                  }}
-                                />
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })}
-
-                      {uploadTracks.map((t, idx) => {
-                        const isEditing = editingMusicTrackId === t.id;
-                        return (
-                          <div key={t.id}>
-                            <div className="px-4 py-3.5 flex items-center justify-between gap-4 hover:bg-white/[0.02] transition">
-                              <div className="flex items-center gap-3.5 min-w-0 flex-1">
-                                {t.coverUrl ? (
-                                  <img
-                                    src={t.coverUrl}
-                                    alt={t.title || "Track cover"}
-                                    className="w-11 h-11 rounded-xl object-cover border border-white/10 shrink-0"
-                                  />
-                                ) : (
-                                  <div className="w-11 h-11 rounded-xl bg-white/[0.04] border border-white/[0.08] flex items-center justify-center shrink-0">
-                                    <Music className="w-4 h-4 text-zinc-500" />
-                                  </div>
-                                )}
-                                <div className="min-w-0 flex-1">
-                                  <div className="text-sm font-medium text-white truncate">
-                                    {t.title || "Untitled track"}
-                                  </div>
-                                  <div className="text-xs text-zinc-400 truncate mt-0.5">
-                                    {t.artist?.trim() || (t.audioUrl ? "Uploaded audio" : "No audio file")}
-                                  </div>
-                                </div>
-                              </div>
-
-                              <div className="flex items-center gap-1 shrink-0">
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setEditingMusicTrackId((cur) => (cur === t.id ? null : t.id))
-                                  }
-                                  className={`w-8 h-8 rounded-lg flex items-center justify-center transition cursor-pointer ${
-                                    isEditing
-                                      ? "bg-white/10 text-white"
-                                      : "text-zinc-400 hover:text-white hover:bg-white/[0.06]"
-                                  }`}
-                                  title="Edit track"
-                                >
-                                  <SlidersHorizontal className="w-4 h-4" />
-                                </button>
-                                {uploadTracks.length > 1 && (
-                                  <>
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        updateActivePlaylist((pl) => ({
-                                          ...pl,
-                                          tracks: moveItem(pl.tracks, idx, -1),
-                                        }))
-                                      }
-                                      className="w-8 h-8 rounded-lg flex items-center justify-center text-zinc-400 hover:text-white hover:bg-white/[0.06] cursor-pointer"
-                                      title="Move up"
-                                    >
-                                      <ChevronUp className="w-4 h-4" />
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        updateActivePlaylist((pl) => ({
-                                          ...pl,
-                                          tracks: moveItem(pl.tracks, idx, 1),
-                                        }))
-                                      }
-                                      className="w-8 h-8 rounded-lg flex items-center justify-center text-zinc-400 hover:text-white hover:bg-white/[0.06] cursor-pointer"
-                                      title="Move down"
-                                    >
-                                      <ChevronDown className="w-4 h-4" />
-                                    </button>
-                                  </>
-                                )}
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    if (editingMusicTrackId === t.id) setEditingMusicTrackId(null);
-                                    updateActivePlaylist((pl) => ({
-                                      ...pl,
-                                      tracks: pl.tracks.filter((x) => x.id !== t.id),
-                                    }));
-                                  }}
-                                  className="w-8 h-8 rounded-lg flex items-center justify-center text-zinc-400 hover:text-white hover:bg-white/[0.08] transition cursor-pointer"
-                                  title="Remove track"
-                                >
-                                  <Trash2 className="w-4 h-4" />
-                                </button>
-                              </div>
-                            </div>
-
-                            {isEditing && (
-                              <div className="px-4 pb-4 pt-3.5 bg-white/[0.015] border-t border-white/[0.06] space-y-3">
-                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                                  <input
-                                    className="dl-input text-sm !py-2"
-                                    value={t.title}
-                                    placeholder="Track title"
-                                    onChange={(e) =>
-                                      updateActivePlaylist((pl) => ({
-                                        ...pl,
-                                        tracks: pl.tracks.map((x) =>
-                                          x.id === t.id ? { ...x, title: e.target.value } : x
-                                        ),
-                                      }))
-                                    }
-                                  />
-                                  <input
-                                    className="dl-input text-sm !py-2"
-                                    value={t.artist}
-                                    placeholder="Artist name"
-                                    onChange={(e) =>
-                                      updateActivePlaylist((pl) => ({
-                                        ...pl,
-                                        tracks: pl.tracks.map((x) =>
-                                          x.id === t.id ? { ...x, artist: e.target.value } : x
-                                        ),
-                                      }))
-                                    }
-                                  />
-                                </div>
-                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                                  <FileUploadSlot
-                                    apiBase={apiBase}
-                                    compact
-                                    hideUrlInput
-                                    label="Audio File"
-                                    category="audio"
-                                    accept="audio/*"
-                                    value={t.audioUrl}
-                                    onChange={(url, asset) =>
-                                      updateActivePlaylist((pl) => ({
-                                        ...pl,
-                                        tracks: pl.tracks.map((x) =>
-                                          x.id === t.id
-                                            ? {
-                                                ...x,
-                                                audioUrl: url,
-                                                title:
-                                                  asset && (x.title === "New Track" || !x.title)
-                                                    ? asset.filename.replace(/\.[^.]+$/, "")
-                                                    : x.title,
-                                              }
-                                            : x
-                                        ),
-                                      }))
-                                    }
-                                    onUploaded={(a) => setAssets((prev) => [a, ...prev])}
-                                  />
-                                  <FileUploadSlot
-                                    apiBase={apiBase}
-                                    compact
-                                    label="Cover Art"
-                                    category="cover"
-                                    accept="image/*"
-                                    value={t.coverUrl}
-                                    onChange={(url) =>
-                                      updateActivePlaylist((pl) => ({
-                                        ...pl,
-                                        tracks: pl.tracks.map((x) =>
-                                          x.id === t.id ? { ...x, coverUrl: url } : x
-                                        ),
-                                      }))
-                                    }
-                                    onUploaded={(a) => setAssets((prev) => [a, ...prev])}
-                                  />
-                                </div>
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </section>
-                )}
-
-                {/* 2. Player style & position & 3. Playback — only shown once at least 1 track is added */}
-                {activeTrackCount > 0 && (
-                  <>
-                <section className="ios-card dl-music-card p-6 sm:p-7 space-y-6">
                   <div className="space-y-4">
-                    <div>
-                      <h3 className="text-base font-semibold text-white">Player style</h3>
-                      <p className="text-[13px] text-zinc-400 mt-0.5">
-                        Choose how the music player renders on your profile.
-                      </p>
-                    </div>
-                    <MusicPlayerStyleGrid
-                      value={ps}
-                      hasPremium={hasPremium}
-                      previewTrack={combinedPreviewList[0]}
-                      previewCovers={combinedPreviewList.slice(0, 3).map((tr) => tr.coverUrl?.trim() || "")}
-                      previewTracks={combinedPreviewList.slice(0, 5).map((tr) => ({
-                        title: tr.title,
-                        artist: tr.artist,
-                        isSpotify: tr.isSpotify,
-                      }))}
-                      spotifyBlocksLyrics={spotifyBlocksLyrics}
-                      accentColor={config.appearance.accentColor}
-                      hasPlaylist={musicPlaylistTrackCount > 1}
-                      showTrackNav={musicPlaylistTrackCount > 1}
-                      onChange={(nextStyle) =>
-                        patch((p) => {
-                          const saved = p.music.styleSettings?.[nextStyle];
-                          return {
-                            ...p,
-                            music: {
-                              ...p.music,
-                              playerStyle: nextStyle,
-                              ...(saved?.playerGap !== undefined ? { playerGap: saved.playerGap } : {}),
-                              ...(saved?.showScrubber !== undefined ? { showScrubber: saved.showScrubber } : {}),
-                              ...(saved?.showVisualizer !== undefined ? { showVisualizer: saved.showVisualizer } : {}),
-                              ...(saved?.showPlaylistHeader !== undefined
-                                ? { showPlaylistHeader: saved.showPlaylistHeader }
-                                : {}),
-                              ...(saved?.startCollapsed !== undefined ? { startCollapsed: saved.startCollapsed } : {}),
-                              ...(saved?.radius !== undefined
-                                ? {
-                                    style: {
-                                      ...(p.music.style ?? {}),
-                                      radius: saved.radius,
-                                    },
-                                  }
-                                : {}),
-                            },
-                          };
-                        })
-                      }
-                    />
-                  </div>
-
-                  {ps !== "invisible" && (() => {
-                    const compactLayout = config.appearance.layout === "compact";
-                    const currentPos = config.music.playerPosition ?? "bottom-left";
-                    const effectivePos = compactLayout && currentPos === "inline" ? "bottom-left" : currentPos;
-                    const activeGap = config.music.styleSettings?.[ps]?.playerGap ?? config.music.playerGap ?? 16;
-                    return (
-                      <div className="space-y-4 pt-6 border-t border-white/[0.08]">
-                        <div>
-                          <h3 className="text-base font-semibold text-white">Position</h3>
-                          <p className="text-[13px] text-zinc-400 mt-0.5">
-                            Anchor the player relative to your profile card or viewport edges.
-                          </p>
-                        </div>
-                        <MusicPositionGrid
-                          value={effectivePos}
-                          playerStyle={ps}
-                          accentColor={config.appearance.accentColor}
-                          inlineDisabled={compactLayout}
-                          inlineDisabledReason="Inline position is not available with Compact layout"
-                          playerGap={activeGap}
-                          onChange={(val) =>
-                            patch((p) => ({
-                              ...p,
-                              music: {
-                                ...p.music,
-                                playerPosition: val,
-                              },
-                            }))
-                          }
-                        />
-                      </div>
-                    );
-                  })()}
-                </section>
-
-                {/* 3. Playback */}
-                <section className="ios-card dl-music-card p-6 sm:p-7 space-y-2">
-                  <div className="pb-2">
-                    <h3 className="text-base font-semibold text-white">Playback</h3>
-                    <p className="text-[13px] text-zinc-400 mt-0.5">
-                      Adjust clip timing, starting volume, corner radius, and visibility.
-                    </p>
-                  </div>
-
-                  <div className="divide-y divide-white/[0.07]">
-                    {musicPlaylistTrackCount <= 1 && !hasAnySpotify && (
-                      <div className="py-5">
-                        <MusicClipEditor
-                          sourceMode={validEmbedTracks.length > 0 ? "embed" : "upload"}
-                          tracks={uploadTracks.map((t) => ({
-                            id: t.id,
-                            title: t.title,
-                            audioUrl: t.audioUrl,
-                          }))}
-                          embedTracks={validEmbedTracks.map((t) => ({ id: t.id, url: t.url }))}
-                          clipStartSec={config.music.clipStartSec ?? 0}
-                          clipLengthSec={config.music.clipLengthSec}
-                          previewVolume={
-                            (config.music.startingVolumeMode ?? "auto") === "custom"
-                              ? activePlaylist.defaultVolume
-                              : (() => {
-                                  try {
-                                    const saved =
-                                      typeof window !== "undefined"
-                                        ? localStorage.getItem("dl_vol")
-                                        : null;
-                                    const n = saved !== null ? Number(saved) : NaN;
-                                    return Number.isFinite(n) && n >= 0 && n <= 1 ? n : 0.8;
-                                  } catch {
-                                    return 0.8;
-                                  }
-                                })()
-                          }
-                          onChange={(next) =>
-                            patch((p) => ({
-                              ...p,
-                              music: { ...p.music, ...next },
-                            }))
-                          }
-                        />
-                      </div>
-                    )}
-
-                    {/* Starting Volume */}
-                    <div className="py-5 space-y-4">
-                      <div className="flex items-center justify-between gap-4">
-                        <div className="min-w-0">
-                          <div className="text-sm font-medium text-white">Starting volume</div>
-                          <p className="text-[13px] text-zinc-400 mt-0.5">
-                            Auto uses each visitor&apos;s saved volume. Choose Custom to override it on load.
-                          </p>
-                        </div>
-                        <div className="dl-studio-subcard inline-flex items-center rounded-xl p-1 shrink-0">
-                          {(["auto", "custom"] as const).map((mode) => {
-                            const active = (config.music.startingVolumeMode ?? "auto") === mode;
-                            return (
-                              <button
-                                key={mode}
-                                type="button"
-                                onClick={() =>
-                                  patch((p) => ({
-                                    ...p,
-                                    music: { ...p.music, startingVolumeMode: mode },
-                                  }))
-                                }
-                                className={`px-3.5 py-1.5 rounded-lg text-xs font-medium transition cursor-pointer ${
-                                  active
-                                    ? "bg-white text-black shadow-xs"
-                                    : "text-zinc-400 hover:text-white"
-                                }`}
-                              >
-                                {mode === "auto" ? "Auto" : "Custom"}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-                      {(config.music.startingVolumeMode ?? "auto") === "custom" && (() => {
-                        const volPct = Math.round(activePlaylist.defaultVolume * 100);
-                        return (
-                          <div className="flex items-center justify-between gap-4 pt-1">
-                            <span className="text-xs text-zinc-400">Override level</span>
-                            <div className="flex items-center gap-3 w-full sm:w-64 shrink-0">
-                              <div className="relative flex-1 h-5 flex items-center">
-                                <div className="pointer-events-none absolute inset-x-0 h-[4px] rounded-full bg-white/[0.1] overflow-hidden">
-                                  <div
-                                    className="h-full rounded-full bg-white transition-[width] duration-75"
-                                    style={{ width: `${volPct}%` }}
-                                  />
-                                </div>
-                                <input
-                                  type="range"
-                                  min={0}
-                                  max={100}
-                                  step={1}
-                                  value={volPct}
-                                  onChange={(e) =>
-                                    updateActivePlaylist((pl) => ({
-                                      ...pl,
-                                      defaultVolume: Number(e.target.value) / 100,
-                                    }))
-                                  }
-                                  aria-label="Override Volume"
-                                  className="relative z-10 w-full h-5 appearance-none bg-transparent cursor-pointer dl-scrubber"
-                                  style={{ "--dl-scrubber-color": "#ffffff" } as React.CSSProperties}
-                                />
-                              </div>
-                              <span className="font-mono text-xs text-zinc-300 tabular-nums w-11 text-right shrink-0">
-                                {volPct}%
-                              </span>
+                    {/* Inline Add Track Drawer */}
+                    {musicAddOpen && (
+                      <section className="dl-studio-card grid grid-cols-1 lg:grid-cols-[1.35fr_1fr] divide-y lg:divide-y-0 lg:divide-x divide-white/[0.07] overflow-hidden">
+                        {/* Left: Link */}
+                        <div className="p-5 space-y-2.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <label className="text-[13px] font-medium text-white">Add from link</label>
+                            <div className="flex items-center gap-2">
+                              {!hasPremium && (
+                                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-zinc-400 mr-1">
+                                  <Lock className="w-3 h-3" />
+                                  Premium
+                                </span>
+                              )}
+                              <SocialPlatformIcon platform="spotify" colored className="w-3.5 h-3.5 opacity-90" />
+                              <SocialPlatformIcon platform="soundcloud" colored className="w-3.5 h-3.5 opacity-90" />
+                              <SocialPlatformIcon platform="youtube" colored className="w-3.5 h-3.5 opacity-90" />
                             </div>
                           </div>
-                        );
-                      })()}
-                    </div>
-
-                    {/* Per-style Custom settings */}
-                    {ps !== "invisible" && (() => {
-                      const styleLabels: Record<string, string> = {
-                        "volume-only": "Volume Only",
-                        "controls-only": "Controls Only",
-                        mini: "Compact Player",
-                        vinyl: "Vinyl Player",
-                        lyrics: "Lyrics Player",
-                        dock: "Playlist Player",
-                        waveform: "Waveform Player",
-                        marquee: "Marquee Player",
-                      };
-                      const styleCfg = config.music.styleSettings?.[ps] ?? {};
-                      const updateStyleSetting = (next: {
-                        radius?: number;
-                        playerGap?: number;
-                        showScrubber?: boolean;
-                        showVisualizer?: boolean;
-                        showPlaylistHeader?: boolean;
-                        startCollapsed?: boolean;
-                      }) =>
-                        patch((p) => ({
-                          ...p,
-                          music: {
-                            ...p.music,
-                            ...(next.playerGap !== undefined ? { playerGap: next.playerGap } : {}),
-                            ...(next.showScrubber !== undefined ? { showScrubber: next.showScrubber } : {}),
-                            ...(next.showVisualizer !== undefined ? { showVisualizer: next.showVisualizer } : {}),
-                            ...(next.showPlaylistHeader !== undefined
-                              ? { showPlaylistHeader: next.showPlaylistHeader }
-                              : {}),
-                            ...(next.startCollapsed !== undefined ? { startCollapsed: next.startCollapsed } : {}),
-                            ...(next.radius !== undefined
-                              ? {
-                                  style: {
-                                    ...(p.music.style ?? {}),
-                                    ...(!musicCoverArtActive ? { matchMain: true } : {}),
-                                    radius: next.radius,
-                                  },
-                                }
-                              : {}),
-                            styleSettings: {
-                              ...(p.music.styleSettings ?? {}),
-                              [ps]: {
-                                ...(p.music.styleSettings?.[ps] ?? {}),
-                                ...next,
-                              },
-                            },
-                          },
-                        }));
-
-                      const showRadius = ps !== "volume-only";
-                      const radiusVal =
-                        styleCfg.radius ?? config.music.style?.radius ?? config.appearance.borderRadius;
-                      const radiusPct = Math.round((Math.max(0, Math.min(40, radiusVal)) / 40) * 100);
-                      const gapVal = Math.max(
-                        0,
-                        Math.min(120, Math.round(styleCfg.playerGap ?? config.music.playerGap ?? 16))
-                      );
-                      const gapPct = Math.round((gapVal / 120) * 100);
-                      const scrubberOn = styleCfg.showScrubber ?? config.music.showScrubber ?? true;
-                      const visualizerOn = styleCfg.showVisualizer ?? config.music.showVisualizer ?? true;
-                      const headerOn = styleCfg.showPlaylistHeader ?? config.music.showPlaylistHeader ?? true;
-                      const collapsedOn = styleCfg.startCollapsed ?? config.music.startCollapsed ?? false;
-
-                      const hasScrubberOpt = ps === "mini" || ps === "vinyl" || ps === "lyrics" || ps === "dock";
-                      const hasVisualizerOpt = ps === "mini" || ps === "waveform";
-                      const hasPlaylistOpts = ps === "dock";
-                      const hasToggleRow = hasScrubberOpt || hasVisualizerOpt || hasPlaylistOpts;
-
-                      return (
-                        <div className="py-5 space-y-4">
-                          <div className="flex flex-wrap items-baseline justify-between gap-2 min-w-0">
-                            <div>
-                              <div className="text-sm font-medium text-white">Custom</div>
-                              <p className="text-[13px] text-zinc-400 mt-0.5">
-                                Saved independently for {styleLabels[ps] ?? "this style"}.
-                              </p>
+                          <div className="flex items-center gap-2">
+                            <div className="relative flex-1 min-w-0">
+                              <Link2 className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-zinc-500" />
+                              <input
+                                className="dl-input h-9 text-xs !pl-8 w-full"
+                                disabled={!hasPremium || importingPlaylist}
+                                placeholder="Paste a Spotify, SoundCloud, or YouTube link"
+                                value={playlistImportUrl}
+                                onChange={(e) => setPlaylistImportUrl(e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === "Enter") {
+                                    e.preventDefault();
+                                    void handleImportPlaylist();
+                                  }
+                                }}
+                              />
                             </div>
-                            <span className="font-mono text-xs text-zinc-400 shrink-0">
-                              {styleLabels[ps] ?? ps}
+                            <button
+                              type="button"
+                              disabled={!hasPremium || importingPlaylist || !playlistImportUrl.trim()}
+                              onClick={() => void handleImportPlaylist()}
+                              className="inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-xl bg-white hover:bg-zinc-200 text-black text-xs font-semibold transition disabled:opacity-40 cursor-pointer shrink-0"
+                            >
+                              {importingPlaylist ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <Plus className="w-3.5 h-3.5" />
+                              )}
+                              <span>{importingPlaylist ? "Adding..." : "Add"}</span>
+                            </button>
+                          </div>
+                          <p className="text-[11px] text-zinc-500">
+                            Tracks or playlists from Spotify, SoundCloud, and YouTube
+                          </p>
+                        </div>
+
+                        {/* Right: Upload */}
+                        <div className="p-5 space-y-2.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <label className="text-[13px] font-medium text-white">Upload audio</label>
+                            <span className="font-mono text-[10.5px] text-zinc-500">MP3 · WAV · M4A · OGG</span>
+                          </div>
+                          <input
+                            ref={musicFileInputRef}
+                            type="file"
+                            accept="audio/*"
+                            className="hidden"
+                            onChange={(e) => {
+                              const f = e.target.files?.[0];
+                              if (f) void handleDirectAudioUpload(f);
+                              e.target.value = "";
+                            }}
+                          />
+                          <div
+                            role="button"
+                            tabIndex={0}
+                            onClick={() => !musicUploading && musicFileInputRef.current?.click()}
+                            onKeyDown={(e) => {
+                              if ((e.key === "Enter" || e.key === " ") && !musicUploading) {
+                                e.preventDefault();
+                                musicFileInputRef.current?.click();
+                              }
+                            }}
+                            onDragOver={(e) => {
+                              e.preventDefault();
+                              if (!musicDragOver) setMusicDragOver(true);
+                            }}
+                            onDragLeave={() => setMusicDragOver(false)}
+                            onDrop={(e) => {
+                              e.preventDefault();
+                              setMusicDragOver(false);
+                              const f = e.dataTransfer.files?.[0];
+                              if (f && !musicUploading) void handleDirectAudioUpload(f);
+                            }}
+                            className={`h-9 rounded-xl border border-dashed px-3 flex items-center justify-center gap-2 transition cursor-pointer ${
+                              musicDragOver
+                                ? "border-white/40 bg-white/[0.06]"
+                                : "border-white/[0.14] bg-white/[0.02] hover:border-white/25 hover:bg-white/[0.04]"
+                            }`}
+                          >
+                            {musicUploading ? (
+                              <Loader2 className="w-3.5 h-3.5 text-zinc-300 animate-spin shrink-0" />
+                            ) : (
+                              <Upload className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                            )}
+                            <span className="text-xs font-medium text-zinc-200 truncate">
+                              {musicUploading
+                                ? musicUploadPct !== null
+                                  ? `Uploading ${musicUploadPct}%...`
+                                  : "Uploading audio..."
+                                : "Click to upload or drag and drop"}
                             </span>
                           </div>
+                          <p className="text-[11px] text-zinc-500">
+                            Drop a local audio file here to add it directly
+                          </p>
+                        </div>
+                      </section>
+                    )}
 
-                          <div className={`grid grid-cols-1 ${showRadius ? "sm:grid-cols-2" : ""} gap-4`}>
-                            {showRadius && (
-                              <div className="dl-studio-subcard rounded-2xl p-4 space-y-3">
-                                <div className="flex items-center justify-between gap-2">
-                                  <span className="text-xs font-medium text-zinc-200">Border radius</span>
-                                  <span className="font-mono text-xs text-zinc-300 tabular-nums">
-                                    {radiusVal}px
-                                  </span>
-                                </div>
-                                <div className="relative h-5 flex items-center">
-                                  <div className="pointer-events-none absolute inset-x-0 h-[4px] rounded-full bg-white/[0.1] overflow-hidden">
-                                    <div
-                                      className="h-full rounded-full bg-white transition-[width] duration-75"
-                                      style={{ width: `${radiusPct}%` }}
-                                    />
+                    {/* Active Music Bento Grid */}
+                    {activeTrackCount > 0 && (
+                      <>
+                        {/* BENTO ROW 1: Tracks (7) + Playback Controls (5) */}
+                        <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-stretch">
+                          {/* Tracks Card */}
+                          <section className="dl-studio-card xl:col-span-7 min-w-0 p-5 flex flex-col gap-3">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-[13px] font-semibold text-white">Tracks</span>
+                              <span className="text-[11px] font-mono tabular-nums text-zinc-500">
+                                {activeTrackCount} {activeTrackCount === 1 ? "track" : "tracks"}
+                              </span>
+                            </div>
+
+                            <div className="divide-y divide-white/[0.06] -mx-2">
+                              {validEmbedTracks.map((et, idx) => {
+                                const parsed = parseMusicEmbedUrl(et.url.trim());
+                                const isEditing = editingMusicTrackId === et.id;
+                                return (
+                                  <div key={et.id}>
+                                    <div className="px-2 py-2.5 flex items-center justify-between gap-3 rounded-xl hover:bg-white/[0.025] transition">
+                                      <div className="flex items-center gap-3 min-w-0 flex-1">
+                                        {et.coverUrl ? (
+                                          <img
+                                            src={et.coverUrl}
+                                            alt={et.title || "Track cover"}
+                                            referrerPolicy="no-referrer"
+                                            className="w-9 h-9 rounded-lg object-cover shrink-0"
+                                          />
+                                        ) : parsed ? (
+                                          <SocialPlatformIcon
+                                            platform={parsed.provider}
+                                            colored
+                                            className="w-5 h-5 shrink-0"
+                                          />
+                                        ) : (
+                                          <Music className="w-4 h-4 text-zinc-400 shrink-0" />
+                                        )}
+                                        <div className="min-w-0 flex-1">
+                                          <div className="text-[13px] font-medium text-white truncate">
+                                            {et.title?.trim() || parsed?.label || `Track ${idx + 1}`}
+                                          </div>
+                                          <div className="flex items-center gap-1.5 text-[11px] text-zinc-500 truncate mt-0.5">
+                                            {et.coverUrl && parsed && (
+                                              <SocialPlatformIcon
+                                                platform={parsed.provider}
+                                                colored
+                                                className="w-3 h-3 shrink-0"
+                                              />
+                                            )}
+                                            <span className="truncate">
+                                              {et.artist?.trim() || parsed?.label || et.url}
+                                            </span>
+                                          </div>
+                                        </div>
+                                      </div>
+
+                                      <div className="flex items-center gap-0.5 shrink-0">
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            setEditingMusicTrackId((cur) => (cur === et.id ? null : et.id))
+                                          }
+                                          className={`w-7 h-7 rounded-lg flex items-center justify-center transition cursor-pointer ${
+                                            isEditing
+                                              ? "bg-white/10 text-white"
+                                              : "text-zinc-500 hover:text-white hover:bg-white/[0.06]"
+                                          }`}
+                                          title="Edit track"
+                                        >
+                                          <SlidersHorizontal className="w-3.5 h-3.5" />
+                                        </button>
+                                        {validEmbedTracks.length > 1 && (
+                                          <>
+                                            <button
+                                              type="button"
+                                              onClick={() => {
+                                                if (idx <= 0) return;
+                                                patch((p) => {
+                                                  const list = [...validEmbedTracks];
+                                                  [list[idx - 1], list[idx]] = [list[idx], list[idx - 1]];
+                                                  return {
+                                                    ...p,
+                                                    music: { ...p.music, embedTracks: list, embedUrl: list[0]?.url ?? "" },
+                                                  };
+                                                });
+                                              }}
+                                              className="w-7 h-7 rounded-lg flex items-center justify-center text-zinc-500 hover:text-white hover:bg-white/[0.06] cursor-pointer"
+                                              title="Move up"
+                                            >
+                                              <ChevronUp className="w-3.5 h-3.5" />
+                                            </button>
+                                            <button
+                                              type="button"
+                                              onClick={() => {
+                                                if (idx >= validEmbedTracks.length - 1) return;
+                                                patch((p) => {
+                                                  const list = [...validEmbedTracks];
+                                                  [list[idx], list[idx + 1]] = [list[idx + 1], list[idx]];
+                                                  return {
+                                                    ...p,
+                                                    music: { ...p.music, embedTracks: list, embedUrl: list[0]?.url ?? "" },
+                                                  };
+                                                });
+                                              }}
+                                              className="w-7 h-7 rounded-lg flex items-center justify-center text-zinc-500 hover:text-white hover:bg-white/[0.06] cursor-pointer"
+                                              title="Move down"
+                                            >
+                                              <ChevronDown className="w-3.5 h-3.5" />
+                                            </button>
+                                          </>
+                                        )}
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            if (editingMusicTrackId === et.id) setEditingMusicTrackId(null);
+                                            patch((p) => {
+                                              const list = validEmbedTracks.filter((item) => item.id !== et.id);
+                                              const remainingUploads = p.music.playlists.reduce(
+                                                (n, pl) => n + pl.tracks.length,
+                                                0
+                                              );
+                                              return {
+                                                ...p,
+                                                music: {
+                                                  ...p.music,
+                                                  showPlayer:
+                                                    list.length + remainingUploads === 0
+                                                      ? false
+                                                      : p.music.showPlayer,
+                                                  embedTracks: list,
+                                                  embedUrl: list[0]?.url ?? "",
+                                                },
+                                              };
+                                            });
+                                          }}
+                                          className="w-7 h-7 rounded-lg flex items-center justify-center text-zinc-500 hover:text-white hover:bg-white/[0.08] transition cursor-pointer"
+                                          title="Remove track"
+                                        >
+                                          <Trash2 className="w-3.5 h-3.5" />
+                                        </button>
+                                      </div>
+                                    </div>
+
+                                    {isEditing && (
+                                      <div className="px-2 pb-3 pt-2.5 space-y-2.5 border-t border-white/[0.05]">
+                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                          <input
+                                            className="dl-input text-xs !py-1.5"
+                                            placeholder="Track title"
+                                            value={et.title}
+                                            onChange={(e) => {
+                                              const val = e.target.value;
+                                              patch((p) => {
+                                                const list = validEmbedTracks.map((item) =>
+                                                  item.id === et.id ? { ...item, title: val } : item
+                                                );
+                                                return {
+                                                  ...p,
+                                                  music: { ...p.music, embedTracks: list, embedUrl: list[0]?.url ?? "" },
+                                                };
+                                              });
+                                            }}
+                                          />
+                                          <input
+                                            className="dl-input text-xs !py-1.5"
+                                            placeholder="Artist name"
+                                            value={et.artist ?? ""}
+                                            onChange={(e) => {
+                                              const val = e.target.value;
+                                              patch((p) => {
+                                                const list = validEmbedTracks.map((item) =>
+                                                  item.id === et.id ? { ...item, artist: val } : item
+                                                );
+                                                return {
+                                                  ...p,
+                                                  music: { ...p.music, embedTracks: list, embedUrl: list[0]?.url ?? "" },
+                                                };
+                                              });
+                                            }}
+                                          />
+                                        </div>
+                                        <input
+                                          className="dl-input font-mono text-xs !py-2 w-full"
+                                          placeholder="https://open.spotify.com/track/... or soundcloud.com/..."
+                                          value={et.url}
+                                          onChange={(e) => {
+                                            const val = e.target.value;
+                                            patch((p) => {
+                                              const list = validEmbedTracks.map((item) =>
+                                                item.id === et.id ? { ...item, url: val } : item
+                                              );
+                                              return {
+                                                ...p,
+                                                music: { ...p.music, embedTracks: list, embedUrl: list[0]?.url ?? "" },
+                                              };
+                                            });
+                                            fetchEmbedMetaForTrack(val, et.id);
+                                          }}
+                                        />
+                                      </div>
+                                    )}
                                   </div>
-                                  <input
-                                    type="range"
-                                    min={0}
-                                    max={40}
-                                    step={1}
-                                    value={radiusVal}
-                                    onChange={(e) => updateStyleSetting({ radius: Number(e.target.value) })}
-                                    aria-label="Border Radius"
-                                    className="relative z-10 w-full h-5 appearance-none bg-transparent cursor-pointer dl-scrubber"
-                                    style={{ "--dl-scrubber-color": "#ffffff" } as React.CSSProperties}
-                                  />
-                                </div>
-                              </div>
-                            )}
+                                );
+                              })}
 
-                            <div className="dl-studio-subcard rounded-2xl p-4 space-y-3">
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="text-xs font-medium text-zinc-200">Player spacing</span>
-                                <span className="font-mono text-xs text-zinc-300 tabular-nums">
-                                  {gapVal}px
-                                </span>
-                              </div>
-                              <div className="relative h-5 flex items-center">
-                                <div className="pointer-events-none absolute inset-x-0 h-[4px] rounded-full bg-white/[0.1] overflow-hidden">
-                                  <div
-                                    className="h-full rounded-full bg-white transition-[width] duration-75"
-                                    style={{ width: `${gapPct}%` }}
-                                  />
+                              {uploadTracks.map((t, idx) => {
+                                const isEditing = editingMusicTrackId === t.id;
+                                return (
+                                  <div key={t.id}>
+                                    <div className="px-2 py-2.5 flex items-center justify-between gap-3 rounded-xl hover:bg-white/[0.025] transition">
+                                      <div className="flex items-center gap-3 min-w-0 flex-1">
+                                        {t.coverUrl ? (
+                                          <img
+                                            src={t.coverUrl}
+                                            alt={t.title || "Track cover"}
+                                            referrerPolicy="no-referrer"
+                                            className="w-9 h-9 rounded-lg object-cover shrink-0"
+                                          />
+                                        ) : (
+                                          <Music className="w-4 h-4 text-zinc-400 shrink-0" />
+                                        )}
+                                        <div className="min-w-0 flex-1">
+                                          <div className="text-[13px] font-medium text-white truncate">
+                                            {t.title || "Untitled track"}
+                                          </div>
+                                          <div className="text-[11px] text-zinc-500 truncate mt-0.5">
+                                            {t.artist?.trim() || (t.audioUrl ? "Uploaded audio" : "No audio file")}
+                                          </div>
+                                        </div>
+                                      </div>
+
+                                      <div className="flex items-center gap-0.5 shrink-0">
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            setEditingMusicTrackId((cur) => (cur === t.id ? null : t.id))
+                                          }
+                                          className={`w-7 h-7 rounded-lg flex items-center justify-center transition cursor-pointer ${
+                                            isEditing
+                                              ? "bg-white/10 text-white"
+                                              : "text-zinc-500 hover:text-white hover:bg-white/[0.06]"
+                                          }`}
+                                          title="Edit track"
+                                        >
+                                          <SlidersHorizontal className="w-3.5 h-3.5" />
+                                        </button>
+                                        {uploadTracks.length > 1 && (
+                                          <>
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                updateActivePlaylist((pl) => ({
+                                                  ...pl,
+                                                  tracks: moveItem(pl.tracks, idx, -1),
+                                                }))
+                                              }
+                                              className="w-7 h-7 rounded-lg flex items-center justify-center text-zinc-500 hover:text-white hover:bg-white/[0.06] cursor-pointer"
+                                              title="Move up"
+                                            >
+                                              <ChevronUp className="w-3.5 h-3.5" />
+                                            </button>
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                updateActivePlaylist((pl) => ({
+                                                  ...pl,
+                                                  tracks: moveItem(pl.tracks, idx, 1),
+                                                }))
+                                              }
+                                              className="w-7 h-7 rounded-lg flex items-center justify-center text-zinc-500 hover:text-white hover:bg-white/[0.06] cursor-pointer"
+                                              title="Move down"
+                                            >
+                                              <ChevronDown className="w-3.5 h-3.5" />
+                                            </button>
+                                          </>
+                                        )}
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            if (editingMusicTrackId === t.id) setEditingMusicTrackId(null);
+                                            patch((p) => {
+                                              const nextPlaylists = p.music.playlists.map((pl) =>
+                                                pl.id === p.music.activePlaylistId
+                                                  ? { ...pl, tracks: pl.tracks.filter((x) => x.id !== t.id) }
+                                                  : pl
+                                              );
+                                              const remainingUploads = nextPlaylists.reduce(
+                                                (n, pl) => n + pl.tracks.length,
+                                                0
+                                              );
+                                              const remainingEmbeds = (p.music.embedTracks ?? []).filter(
+                                                (item) => item.url.trim().length > 0
+                                              ).length;
+                                              return {
+                                                ...p,
+                                                music: {
+                                                  ...p.music,
+                                                  showPlayer:
+                                                    remainingUploads + remainingEmbeds === 0
+                                                      ? false
+                                                      : p.music.showPlayer,
+                                                  playlists: nextPlaylists,
+                                                },
+                                              };
+                                            });
+                                          }}
+                                          className="w-7 h-7 rounded-lg flex items-center justify-center text-zinc-500 hover:text-white hover:bg-white/[0.08] transition cursor-pointer"
+                                          title="Remove track"
+                                        >
+                                          <Trash2 className="w-3.5 h-3.5" />
+                                        </button>
+                                      </div>
+                                    </div>
+
+                                    {isEditing && (
+                                      <div className="px-2 pb-3 pt-2.5 space-y-2.5 border-t border-white/[0.05]">
+                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                          <input
+                                            className="dl-input text-xs !py-1.5"
+                                            value={t.title}
+                                            placeholder="Track title"
+                                            onChange={(e) =>
+                                              updateActivePlaylist((pl) => ({
+                                                ...pl,
+                                                tracks: pl.tracks.map((x) =>
+                                                  x.id === t.id ? { ...x, title: e.target.value } : x
+                                                ),
+                                              }))
+                                            }
+                                          />
+                                          <input
+                                            className="dl-input text-xs !py-1.5"
+                                            value={t.artist}
+                                            placeholder="Artist name"
+                                            onChange={(e) =>
+                                              updateActivePlaylist((pl) => ({
+                                                ...pl,
+                                                tracks: pl.tracks.map((x) =>
+                                                  x.id === t.id ? { ...x, artist: e.target.value } : x
+                                                ),
+                                              }))
+                                            }
+                                          />
+                                        </div>
+                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                          <FileUploadSlot
+                                            apiBase={apiBase}
+                                            compact
+                                            hideUrlInput
+                                            label="Audio File"
+                                            category="audio"
+                                            accept="audio/*"
+                                            value={t.audioUrl}
+                                            onChange={(url, asset) =>
+                                              updateActivePlaylist((pl) => ({
+                                                ...pl,
+                                                tracks: pl.tracks.map((x) =>
+                                                  x.id === t.id
+                                                    ? {
+                                                        ...x,
+                                                        audioUrl: url,
+                                                        title:
+                                                          asset && (x.title === "New Track" || !x.title)
+                                                            ? asset.filename.replace(/\.[^.]+$/, "")
+                                                            : x.title,
+                                                      }
+                                                    : x
+                                                ),
+                                              }))
+                                            }
+                                            onUploaded={(a) => setAssets((prev) => [a, ...prev])}
+                                          />
+                                          <FileUploadSlot
+                                            apiBase={apiBase}
+                                            compact
+                                            label="Cover Art"
+                                            category="cover"
+                                            accept="image/*"
+                                            value={t.coverUrl}
+                                            onChange={(url) =>
+                                              updateActivePlaylist((pl) => ({
+                                                ...pl,
+                                                tracks: pl.tracks.map((x) =>
+                                                  x.id === t.id ? { ...x, coverUrl: url } : x
+                                                ),
+                                              }))
+                                            }
+                                            onUploaded={(a) => setAssets((prev) => [a, ...prev])}
+                                          />
+                                        </div>
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </section>
+
+                          {/* Playback Quick Settings Bento Card */}
+                          <section className="dl-studio-card xl:col-span-5 min-w-0 p-5 flex flex-col justify-between gap-3">
+                            <span className="text-[13px] font-semibold text-white">Playback</span>
+
+                            <div className="divide-y divide-white/[0.06] flex-1 flex flex-col justify-center">
+                              {/* Starting Volume */}
+                              <div className="py-3 first:pt-0 space-y-2.5">
+                                <div className="flex items-center justify-between gap-3">
+                                  <div className="min-w-0">
+                                    <div className="text-xs font-medium text-white">Starting volume</div>
+                                    <div className="text-[11px] text-zinc-500 truncate">
+                                      Visitor default or fixed level
+                                    </div>
+                                  </div>
+                                  <div className="dl-studio-subcard inline-flex items-center rounded-lg p-0.5 shrink-0">
+                                    {(["auto", "custom"] as const).map((mode) => {
+                                      const active = (config.music.startingVolumeMode ?? "auto") === mode;
+                                      return (
+                                        <button
+                                          key={mode}
+                                          type="button"
+                                          onClick={() =>
+                                            patch((p) => ({
+                                              ...p,
+                                              music: { ...p.music, startingVolumeMode: mode },
+                                            }))
+                                          }
+                                          className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition cursor-pointer ${
+                                            active
+                                              ? "bg-white text-black"
+                                              : "text-zinc-400 hover:text-white"
+                                          }`}
+                                        >
+                                          {mode === "auto" ? "Auto" : "Custom"}
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
                                 </div>
-                                <input
-                                  type="range"
-                                  min={0}
-                                  max={120}
-                                  step={2}
-                                  value={gapVal}
-                                  onChange={(e) => updateStyleSetting({ playerGap: Number(e.target.value) })}
-                                  aria-label="Player spacing"
-                                  className="relative z-10 w-full h-5 appearance-none bg-transparent cursor-pointer dl-scrubber"
-                                  style={{ "--dl-scrubber-color": "#ffffff" } as React.CSSProperties}
+                                {(config.music.startingVolumeMode ?? "auto") === "custom" && (
+                                  <div className="flex items-center gap-3">
+                                    <div className="relative flex-1 h-5 flex items-center">
+                                      <div className="pointer-events-none absolute inset-x-0 h-[4px] rounded-full bg-white/[0.1] overflow-hidden">
+                                        <div
+                                          className="h-full rounded-full bg-white transition-[width] duration-75"
+                                          style={{ width: `${volPct}%` }}
+                                        />
+                                      </div>
+                                      <input
+                                        type="range"
+                                        min={0}
+                                        max={100}
+                                        step={1}
+                                        value={volPct}
+                                        onChange={(e) =>
+                                          updateActivePlaylist((pl) => ({
+                                            ...pl,
+                                            defaultVolume: Number(e.target.value) / 100,
+                                          }))
+                                        }
+                                        aria-label="Override Volume"
+                                        className="relative z-10 w-full h-5 appearance-none bg-transparent cursor-pointer dl-scrubber"
+                                        style={{ "--dl-scrubber-color": "#ffffff" } as React.CSSProperties}
+                                      />
+                                    </div>
+                                    <span className="font-mono text-[11px] text-zinc-300 tabular-nums w-9 text-right shrink-0">
+                                      {volPct}%
+                                    </span>
+                                  </div>
+                                )}
+                              </div>
+
+                              {/* Accent Color */}
+                              <div className="py-3 flex items-center justify-between gap-3">
+                                <div className="min-w-0">
+                                  <div className="text-xs font-medium text-white">Accent color</div>
+                                  <div className="text-[11px] text-zinc-500 truncate">
+                                    Profile theme or track cover
+                                  </div>
+                                </div>
+                                <div className="dl-studio-subcard inline-flex items-center rounded-lg p-0.5 shrink-0">
+                                  {(["theme", "cover"] as const).map((mode) => {
+                                    const active = (musicCoverArtActive ? "cover" : "theme") === mode;
+                                    return (
+                                      <button
+                                        key={mode}
+                                        type="button"
+                                        onClick={() => setMusicCoverArt(mode === "cover")}
+                                        className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition cursor-pointer ${
+                                          active
+                                            ? "bg-white text-black"
+                                            : "text-zinc-400 hover:text-white"
+                                        }`}
+                                      >
+                                        {mode === "theme" ? "Theme" : "Cover art"}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+
+                              {/* Hide Volume Button */}
+                              <div className="py-3 last:pb-0 flex items-center justify-between gap-3">
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-1.5">
+                                    <span className="text-xs font-medium text-white">Hide volume button</span>
+                                    {!hasPremium && <Lock className="w-3 h-3 text-zinc-500" />}
+                                  </div>
+                                  <div className="text-[11px] text-zinc-500 truncate">
+                                    Keep audio playing without the volume pill
+                                  </div>
+                                </div>
+                                <ToggleRow
+                                  label=""
+                                  disabled={!hasPremium}
+                                  checked={Boolean(config.music.hideVolumeButton)}
+                                  onChange={(v) =>
+                                    patch((p) => ({
+                                      ...p,
+                                      music: { ...p.music, hideVolumeButton: v },
+                                    }))
+                                  }
                                 />
                               </div>
                             </div>
-                          </div>
+                          </section>
+                        </div>
 
-                          {hasToggleRow && (
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                              {hasScrubberOpt && (
-                                <div className="dl-studio-subcard rounded-2xl px-4 py-3 flex items-center justify-between gap-3">
-                                  <span className="text-xs font-medium text-zinc-200">Progress bar</span>
-                                  <ToggleRow
-                                    label=""
-                                    checked={scrubberOn}
-                                    onChange={(v) => updateStyleSetting({ showScrubber: v })}
-                                  />
-                                </div>
-                              )}
-                              {hasVisualizerOpt && (
-                                <div className="dl-studio-subcard rounded-2xl px-4 py-3 flex items-center justify-between gap-3">
-                                  <span className="text-xs font-medium text-zinc-200">
-                                    {ps === "waveform" ? "Animated waveform" : "Equalizer bars"}
-                                  </span>
-                                  <ToggleRow
-                                    label=""
-                                    checked={visualizerOn}
-                                    onChange={(v) => updateStyleSetting({ showVisualizer: v })}
-                                  />
-                                </div>
-                              )}
-                              {hasPlaylistOpts && (
-                                <>
-                                  <div className="dl-studio-subcard rounded-2xl px-4 py-3 flex items-center justify-between gap-3">
-                                    <span className="text-xs font-medium text-zinc-200">Playlist header</span>
-                                    <ToggleRow
-                                      label=""
-                                      checked={headerOn}
-                                      onChange={(v) => updateStyleSetting({ showPlaylistHeader: v })}
-                                    />
-                                  </div>
-                                  <div className="dl-studio-subcard rounded-2xl px-4 py-3 flex items-center justify-between gap-3">
-                                    <span className="text-xs font-medium text-zinc-200">Start collapsed</span>
-                                    <ToggleRow
-                                      label=""
-                                      checked={collapsedOn}
-                                      onChange={(v) => updateStyleSetting({ startCollapsed: v })}
-                                    />
-                                  </div>
-                                </>
-                              )}
+                        {/* Song Clip Trimmer (single non-Spotify track) */}
+                        {musicPlaylistTrackCount <= 1 && !hasAnySpotify && (
+                          <section className="dl-studio-card p-5">
+                            <MusicClipEditor
+                              sourceMode={validEmbedTracks.length > 0 ? "embed" : "upload"}
+                              tracks={uploadTracks.map((t) => ({
+                                id: t.id,
+                                title: t.title,
+                                audioUrl: t.audioUrl,
+                              }))}
+                              embedTracks={validEmbedTracks.map((t) => ({ id: t.id, url: t.url }))}
+                              clipStartSec={config.music.clipStartSec ?? 0}
+                              clipLengthSec={config.music.clipLengthSec}
+                              previewVolume={
+                                (config.music.startingVolumeMode ?? "auto") === "custom"
+                                  ? activePlaylist.defaultVolume
+                                  : (() => {
+                                      try {
+                                        const saved =
+                                          typeof window !== "undefined"
+                                            ? localStorage.getItem("dl_vol")
+                                            : null;
+                                        const n = saved !== null ? Number(saved) : NaN;
+                                        return Number.isFinite(n) && n >= 0 && n <= 1 ? n : 0.8;
+                                      } catch {
+                                        return 0.8;
+                                      }
+                                    })()
+                              }
+                              onChange={(next) =>
+                                patch((p) => ({
+                                  ...p,
+                                  music: { ...p.music, ...next },
+                                }))
+                              }
+                            />
+                          </section>
+                        )}
+
+                        {/* BENTO ROW 2: Player Style + Placement & Style Controls */}
+                        <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-stretch">
+                          <section
+                            className={`dl-studio-card min-w-0 p-5 flex flex-col gap-3.5 ${
+                              ps === "invisible" ? "xl:col-span-12" : "xl:col-span-7"
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-[13px] font-semibold text-white">Player style</span>
+                              <span className="text-[11px] text-zinc-500">
+                                {styleLabels[ps] ?? ps}
+                              </span>
                             </div>
+                            <MusicPlayerStyleGrid
+                              compact
+                              value={ps}
+                              hasPremium={hasPremium}
+                              previewTrack={combinedPreviewList[0]}
+                              previewCovers={combinedPreviewList.slice(0, 3).map((tr) => tr.coverUrl?.trim() || "")}
+                              previewTracks={combinedPreviewList.slice(0, 5).map((tr) => ({
+                                title: tr.title,
+                                artist: tr.artist,
+                                isSpotify: tr.isSpotify,
+                              }))}
+                              spotifyBlocksLyrics={spotifyBlocksLyrics}
+                              accentColor={config.appearance.accentColor}
+                              hasPlaylist={musicPlaylistTrackCount > 1}
+                              showTrackNav={musicPlaylistTrackCount > 1}
+                              onChange={(nextStyle) =>
+                                patch((p) => {
+                                  const saved = p.music.styleSettings?.[nextStyle];
+                                  return {
+                                    ...p,
+                                    music: {
+                                      ...p.music,
+                                      showPlayer: true,
+                                      playerStyle: nextStyle,
+                                      ...(saved?.playerGap !== undefined ? { playerGap: saved.playerGap } : {}),
+                                      ...(saved?.showScrubber !== undefined ? { showScrubber: saved.showScrubber } : {}),
+                                      ...(saved?.showVisualizer !== undefined ? { showVisualizer: saved.showVisualizer } : {}),
+                                      ...(saved?.showPlaylistHeader !== undefined
+                                        ? { showPlaylistHeader: saved.showPlaylistHeader }
+                                        : {}),
+                                      ...(saved?.startCollapsed !== undefined ? { startCollapsed: saved.startCollapsed } : {}),
+                                      ...(saved?.radius !== undefined
+                                        ? {
+                                            style: {
+                                              ...(p.music.style ?? {}),
+                                              radius: saved.radius,
+                                            },
+                                          }
+                                        : {}),
+                                    },
+                                  };
+                                })
+                              }
+                            />
+                          </section>
+
+                          {ps !== "invisible" && (
+                            <section className="dl-studio-card xl:col-span-5 min-w-0 p-5 flex flex-col justify-between gap-4">
+                              <div className="space-y-3">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="text-[13px] font-semibold text-white">Position</span>
+                                  <span className="text-[11px] text-zinc-500">{styleLabels[ps] ?? ps}</span>
+                                </div>
+                                <MusicPositionGrid
+                                  compact
+                                  value={effectivePos}
+                                  playerStyle={ps}
+                                  accentColor={config.appearance.accentColor}
+                                  inlineDisabled={compactLayout}
+                                  inlineDisabledReason="Inline position is not available with Compact layout"
+                                  playerGap={gapVal}
+                                  onChange={(val) =>
+                                    patch((p) => ({
+                                      ...p,
+                                      music: {
+                                        ...p.music,
+                                        playerPosition: val,
+                                      },
+                                    }))
+                                  }
+                                />
+                              </div>
+
+                              <div className="pt-4 border-t border-white/[0.07] space-y-3.5">
+                                <div className={`grid grid-cols-1 ${showRadius ? "sm:grid-cols-2" : ""} gap-3`}>
+                                  {showRadius && (
+                                    <div className="space-y-1.5">
+                                      <div className="flex items-center justify-between gap-2">
+                                        <span className="text-[11.5px] font-medium text-zinc-300">Border radius</span>
+                                        <span className="font-mono text-[11px] text-zinc-400 tabular-nums">
+                                          {radiusVal}px
+                                        </span>
+                                      </div>
+                                      <div className="relative h-5 flex items-center">
+                                        <div className="pointer-events-none absolute inset-x-0 h-[4px] rounded-full bg-white/[0.1] overflow-hidden">
+                                          <div
+                                            className="h-full rounded-full bg-white transition-[width] duration-75"
+                                            style={{ width: `${radiusPct}%` }}
+                                          />
+                                        </div>
+                                        <input
+                                          type="range"
+                                          min={0}
+                                          max={40}
+                                          step={1}
+                                          value={radiusVal}
+                                          onChange={(e) => updateStyleSetting({ radius: Number(e.target.value) })}
+                                          aria-label="Border Radius"
+                                          className="relative z-10 w-full h-5 appearance-none bg-transparent cursor-pointer dl-scrubber"
+                                          style={{ "--dl-scrubber-color": "#ffffff" } as React.CSSProperties}
+                                        />
+                                      </div>
+                                    </div>
+                                  )}
+
+                                  <div className="space-y-1.5">
+                                    <div className="flex items-center justify-between gap-2">
+                                      <span className="text-[11.5px] font-medium text-zinc-300">Player spacing</span>
+                                      <span className="font-mono text-[11px] text-zinc-400 tabular-nums">
+                                        {gapVal}px
+                                      </span>
+                                    </div>
+                                    <div className="relative h-5 flex items-center">
+                                      <div className="pointer-events-none absolute inset-x-0 h-[4px] rounded-full bg-white/[0.1] overflow-hidden">
+                                        <div
+                                          className="h-full rounded-full bg-white transition-[width] duration-75"
+                                          style={{ width: `${gapPct}%` }}
+                                        />
+                                      </div>
+                                      <input
+                                        type="range"
+                                        min={0}
+                                        max={120}
+                                        step={2}
+                                        value={gapVal}
+                                        onChange={(e) => updateStyleSetting({ playerGap: Number(e.target.value) })}
+                                        aria-label="Player spacing"
+                                        className="relative z-10 w-full h-5 appearance-none bg-transparent cursor-pointer dl-scrubber"
+                                        style={{ "--dl-scrubber-color": "#ffffff" } as React.CSSProperties}
+                                      />
+                                    </div>
+                                  </div>
+                                </div>
+
+                                {hasToggleRow && (
+                                  <div className="divide-y divide-white/[0.06] pt-1">
+                                    {hasScrubberOpt && (
+                                      <div className="py-2 flex items-center justify-between gap-3">
+                                        <span className="text-xs text-zinc-300">Progress bar</span>
+                                        <ToggleRow
+                                          label=""
+                                          checked={scrubberOn}
+                                          onChange={(v) => updateStyleSetting({ showScrubber: v })}
+                                        />
+                                      </div>
+                                    )}
+                                    {hasVisualizerOpt && (
+                                      <div className="py-2 flex items-center justify-between gap-3">
+                                        <span className="text-xs text-zinc-300">
+                                          {ps === "waveform" ? "Animated waveform" : "Equalizer bars"}
+                                        </span>
+                                        <ToggleRow
+                                          label=""
+                                          checked={visualizerOn}
+                                          onChange={(v) => updateStyleSetting({ showVisualizer: v })}
+                                        />
+                                      </div>
+                                    )}
+                                    {hasPlaylistOpts && (
+                                      <>
+                                        <div className="py-2 flex items-center justify-between gap-3">
+                                          <span className="text-xs text-zinc-300">Playlist header</span>
+                                          <ToggleRow
+                                            label=""
+                                            checked={headerOn}
+                                            onChange={(v) => updateStyleSetting({ showPlaylistHeader: v })}
+                                          />
+                                        </div>
+                                        <div className="py-2 flex items-center justify-between gap-3">
+                                          <span className="text-xs text-zinc-300">Start collapsed</span>
+                                          <ToggleRow
+                                            label=""
+                                            checked={collapsedOn}
+                                            onChange={(v) => updateStyleSetting({ startCollapsed: v })}
+                                          />
+                                        </div>
+                                      </>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            </section>
                           )}
                         </div>
-                      );
-                    })()}
-
-                    {/* Accent Color (Theme | Cover Art) */}
-                    <div className="py-5 flex items-center justify-between gap-4">
-                      <div className="min-w-0">
-                        <div className="text-sm font-medium text-white">Accent color</div>
-                        <p className="text-[13px] text-zinc-400 mt-0.5">
-                          Colors the player with your profile theme or each track&apos;s cover art.
-                        </p>
-                      </div>
-                      <div className="dl-studio-subcard inline-flex items-center rounded-xl p-1 shrink-0">
-                        {(["theme", "cover"] as const).map((mode) => {
-                          const active = (musicCoverArtActive ? "cover" : "theme") === mode;
-                          return (
-                            <button
-                              key={mode}
-                              type="button"
-                              onClick={() => setMusicCoverArt(mode === "cover")}
-                              className={`px-3.5 py-1.5 rounded-lg text-xs font-medium transition cursor-pointer ${
-                                active
-                                  ? "bg-white text-black shadow-xs"
-                                  : "text-zinc-400 hover:text-white"
-                              }`}
-                            >
-                              {mode === "theme" ? "Theme" : "Cover art"}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-
-                    {/* Hide Volume Button */}
-                    <div className="py-5 flex items-center justify-between gap-4">
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2">
-                          <span className="text-sm font-medium text-white">Hide volume button</span>
-                          {!hasPremium && <Lock className="w-3.5 h-3.5 text-zinc-500" />}
-                        </div>
-                        <p className="text-[13px] text-zinc-400 mt-0.5">
-                          Hide the floating volume button on your profile. Music will still play.
-                        </p>
-                      </div>
-                      <ToggleRow
-                        label=""
-                        disabled={!hasPremium}
-                        checked={Boolean(config.music.hideVolumeButton)}
-                        onChange={(v) =>
-                          patch((p) => ({
-                            ...p,
-                            music: { ...p.music, hideVolumeButton: v },
-                          }))
-                        }
-                      />
-                    </div>
+                      </>
+                    )}
                   </div>
-                </section>
-                  </>
                 )}
               </div>
             );

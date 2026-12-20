@@ -876,6 +876,10 @@ export function ProfileExperience({
   const inPresetSlot = (id: string, node: React.ReactNode, className = "") => {
     const footprint = presetOffsets?.[id]?.footprint;
     const hidden = presetHidden(id);
+    // The main card is the primary flow anchor of the profile stack; never trap it inside
+    // an outdated absolute footprint box (which would make widgets below overlap after resize
+    // or shrink width if captured while a studio sidebar was open).
+    if (id === "card" && !hidden) return node;
     if (!footprint && !hidden) return node;
     if (!footprint) {
       return <div key={id} inert aria-hidden="true" className={`invisible ${className}`}>{node}</div>;
@@ -893,10 +897,14 @@ export function ProfileExperience({
     const isSeparatedLinks = id === "links" && presetLinksSeparated;
     const offset = presetOffsetStyle(id);
     const style = presetOffsets?.[id]?.style;
-    const item = !presetEdit && !offset && !style ? node : (
+    // Render the exact same wrapper box in /custom edit mode and on the live profile page
+    // so alignment, width, and text wrapping never shift between preview and My Page.
+    const isSmallClickable =
+      id === "views" || id === "badges" || id === "share" || id === "meta" || id === "links" || id.startsWith("link:");
+    const item = (
       <div {...(isSeparatedLinks ? {} : presetContainerAttrs(id))}
         style={{ ...buildItemBoxStyle(style ? { x: 0, y: 0, style } : undefined), ...(id === "meta" && style?.glow ? { filter: `drop-shadow(0 0 8px ${normalizeGlowColor(style.glowColor || appearance.accentColor)}cc)` } : {}), ...offset }}
-        className={`${inline ? "inline-flex min-w-0" : "w-fit min-w-0"} ${presetEdit && isLyricsCard && id === "links" ? "relative z-20" : ""}`}>{node}</div>
+        className={`${inline ? "inline-flex min-w-0" : offset?.width ? "w-fit min-w-0" : "w-full min-w-0"} ${presetEdit && presetSelected === id ? "relative z-30" : presetEdit && isLyricsCard && id === "links" ? "relative z-20" : isSmallClickable ? "relative z-10" : ""}`}>{node}</div>
     );
     return isSeparatedLinks ? item : inPresetSlot(id, item, inline ? "inline-block" : "");
   };
@@ -1846,34 +1854,69 @@ export function ProfileExperience({
     const vcShowIcon = viewStyleOverride?.viewCounterShowIcon ?? profile.viewCounterShowIcon ?? true;
     const vcCompact = viewStyleOverride?.viewCounterCompact ?? profile.viewCounterCompact ?? false;
     const vcLabel = (viewStyleOverride?.viewCounterLabel ?? profile.viewCounterLabel ?? "").trim();
-    const vcTextColor =
-      viewStyleOverride?.textColor && viewStyleOverride.textColor !== "original"
-        ? viewStyleOverride.textColor
-        : undefined;
+    const rawTextColor =
+      viewStyleOverride?.viewCounterTextColor ||
+      (viewStyleOverride?.textColor && viewStyleOverride.textColor !== "original" ? viewStyleOverride.textColor : "") ||
+      profile.viewCounterTextColor ||
+      "";
+    const vcTextColor = rawTextColor.trim() || undefined;
+    const rawIconColor =
+      viewStyleOverride?.viewCounterIconColor ||
+      profile.viewCounterIconColor ||
+      "";
+    const vcIconColor = rawIconColor.trim() || undefined;
+    const vcGlowOn = Boolean(viewStyleOverride?.glow);
+    const vcGlowHex = normalizeGlowColor(viewStyleOverride?.glowColor || appearance.accentColor);
     const vcText = vcCompact
       ? Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 }).format(displayViews)
       : displayViews.toLocaleString();
+    const themedGlass =
+      vcStyle === "themed"
+        ? buildSocialGlass(appearance, {
+            themedSurface: cardStyle,
+            inheritGlow: vcGlowOn,
+            variant: "pill",
+            finish: "themed",
+            glow: vcGlowOn,
+            glowColor: vcGlowHex,
+          })
+        : null;
     const styleClass =
-      vcStyle === "solid"
-        ? "rounded-full bg-white text-black border border-transparent px-3 py-1 font-semibold"
-        : vcStyle === "minimal"
-          ? "border border-transparent px-1 py-1 text-zinc-400"
-          : vcStyle === "pill"
-            ? "rounded-full bg-white/[0.06] border border-white/[0.12] px-3 py-1 text-zinc-200"
-            : "rounded-lg bg-white/[0.03] border border-white/[0.06] px-2.5 py-1 text-zinc-400";
+      vcStyle === "themed"
+        ? "relative overflow-hidden rounded-full border px-3 py-1 text-zinc-200"
+        : vcStyle === "solid"
+          ? "rounded-full bg-white text-black border border-transparent px-3 py-1 font-semibold"
+          : vcStyle === "minimal"
+            ? "border border-transparent px-1 py-1 text-zinc-400"
+            : vcStyle === "pill"
+              ? "rounded-full bg-white/[0.06] border border-white/[0.12] px-3 py-1 text-zinc-200"
+              : "rounded-lg bg-white/[0.03] border border-white/[0.06] px-2.5 py-1 text-zinc-400";
     return (
       <div
+        data-dl-depth-surface={vcStyle === "themed" ? true : undefined}
+        data-dl-glow={vcStyle === "themed" && Boolean(themedGlass?.glowShadow) ? true : undefined}
         className={`inline-flex items-center gap-1.5 font-mono text-[11px] leading-4 whitespace-nowrap shrink-0 ${styleClass}`}
-        style={{ color: vcTextColor && vcStyle !== "solid" ? vcTextColor : undefined, textShadow: viewStyleOverride?.glow ? `0 0 10px ${normalizeGlowColor(viewStyleOverride.glowColor || appearance.accentColor)}cc, 0 0 20px ${normalizeGlowColor(viewStyleOverride.glowColor || appearance.accentColor)}88` : undefined }}
+        style={{
+          ...(themedGlass ? themedGlass.style : {}),
+          color: vcTextColor ?? (vcStyle === "solid" ? "#000000" : undefined),
+          textShadow: vcGlowOn ? `0 0 10px ${vcGlowHex}cc, 0 0 20px ${vcGlowHex}88` : undefined,
+        }}
       >
+        {vcStyle === "themed" && borderStyleMode === "beam" && !isMinimal && (
+          <SocialSurfaceBeam accent={effectiveAccent} secondary={appearance.secondaryAccent} />
+        )}
         {vcShowIcon && (
           <Eye
-            className="w-3.5 h-3.5"
-            style={{ color: vcStyle === "solid" ? "#000000" : vcTextColor || appearance.accentColor }}
+            className="relative w-3.5 h-3.5 shrink-0"
+            style={{
+              color:
+                vcIconColor ??
+                (vcStyle === "solid" ? "#000000" : vcTextColor || appearance.accentColor),
+            }}
           />
         )}
-        <span>{vcText}</span>
-        {vcLabel && <span className="opacity-70">{vcLabel}</span>}
+        <span className="relative">{vcText}</span>
+        {vcLabel && <span className="relative opacity-70">{vcLabel}</span>}
       </div>
     );
   };
@@ -2160,13 +2203,16 @@ export function ProfileExperience({
     const items = filtered.map((e) => {
       const containerId = `widget:${e.id}`;
       const offset = presetOffsetStyle(containerId);
-      if (!presetEdit && !offset && !presetHidden(containerId)) return e.node;
-      return inPresetSlot(containerId, (
+      const hasMovedOffset = Boolean(
+        presetOffsets?.[containerId] &&
+          (presetOffsets[containerId].x !== 0 || presetOffsets[containerId].y !== 0)
+      );
+      const wrapped = (
         <div
           key={e.id}
           {...presetContainerAttrs(containerId)}
           style={offset}
-          className="w-full min-w-0"
+          className={`w-full min-w-0 ${hasMovedOffset || presetSelected === containerId ? "relative z-20" : ""}`}
         >
           {presetOffsets?.[containerId]?.widgetScale && presetOffsets?.[containerId]?.width
             ? <div style={{
@@ -2175,7 +2221,9 @@ export function ProfileExperience({
               }}>{e.node}</div>
             : e.node}
         </div>
-      ));
+      );
+      if (!presetEdit && !offset && !presetHidden(containerId)) return wrapped;
+      return inPresetSlot(containerId, wrapped, hasMovedOffset || presetSelected === containerId ? "z-20" : "");
     });
     if (slot === "bottom-split") {
       const effectiveSlotCardW = customCanvasActive
@@ -2517,6 +2565,10 @@ export function ProfileExperience({
           lyricsBarBorderColor={lyricsPlayerCfg?.lyricsBarBorderColor}
           lyricsBarBorderOpacity={lyricsPlayerCfg?.lyricsBarBorderOpacity}
           lyricsBarBorderWidth={lyricsPlayerCfg?.lyricsBarBorderWidth}
+          lyricsAnimation={lyricsPlayerCfg?.lyricsAnimation}
+          lyricsGlow={lyricsPlayerCfg?.lyricsGlow}
+          lyricsGlowColor={lyricsPlayerCfg?.lyricsGlowColor}
+          lyricsGlowIntensity={lyricsPlayerCfg?.lyricsGlowIntensity}
           cardSurfaceStyle={
             isLyricsCard
               ? {
@@ -2542,15 +2594,25 @@ export function ProfileExperience({
     if (presetHidden(id) && !useMobilePresetOffsets) return null;
     const side = character.characterSide ?? (minecraft ? "right" : "left");
     const Model = minecraft ? NameMCCharacter : RobloxCharacter;
+    const charOff = presetOffsets?.[id];
+    const ratio = minecraft ? 0.68 : 0.85;
+    const rawHeight =
+      charOff?.height ??
+      (charOff?.width ? Math.round(charOff.width / ratio) : (character.characterSize ?? (minecraft ? 190 : 200)));
+    const resolvedHeight = Math.max(80, Math.min(420, Math.round(rawHeight)));
+    const rawOffsetStyle = presetOffsetStyle(id, !useMobilePresetOffsets);
+    const charStyle: React.CSSProperties | undefined = rawOffsetStyle
+      ? { ...rawOffsetStyle, width: undefined, height: undefined }
+      : undefined;
     const model = (
       <div {...presetContainerAttrs(id)}
         className={useMobilePresetOffsets
-          ? "relative z-20 mx-auto mt-3 w-fit"
-          : "absolute top-1/2 -translate-y-1/2 z-20 " + (side === "left" ? "right-full mr-4" : "left-full ml-4")}
-        style={presetOffsetStyle(id, !useMobilePresetOffsets)}
+          ? "relative z-30 mx-auto mt-3 w-fit"
+          : "absolute top-1/2 -translate-y-1/2 z-30 " + (side === "left" ? "right-full mr-4" : "left-full ml-4")}
+        style={charStyle}
       >
         <Model username={character.handle} yawDeg={character.characterYaw ?? (minecraft ? (side === "left" ? 26 : -26) : 0)}
-          interactive={!presetEdit && (character.characterInteractive3D ?? true)} height={character.characterSize ?? (minecraft ? 190 : 200)} />
+          interactive={!presetEdit && (character.characterInteractive3D ?? true)} height={resolvedHeight} />
       </div>
     );
     return useMobilePresetOffsets ? inPresetSlot(id, model, "mx-auto") : model;
@@ -3055,31 +3117,64 @@ export function ProfileExperience({
         const vcCompact = it.style?.viewCounterCompact ?? profile.viewCounterCompact ?? false;
         const vcShowIcon = it.style?.viewCounterShowIcon ?? profile.viewCounterShowIcon ?? true;
         const vcLabel = it.style?.viewCounterLabel ?? profile.viewCounterLabel ?? "";
+        const vcTextColor =
+          (it.style?.viewCounterTextColor ||
+            (it.style?.textColor && it.style.textColor !== "original" ? it.style.textColor : "") ||
+            profile.viewCounterTextColor ||
+            "").trim() || undefined;
+        const vcIconColor =
+          (it.style?.viewCounterIconColor || profile.viewCounterIconColor || "").trim() || undefined;
         const vcText = vcCompact
           ? Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 }).format(displayViews)
           : displayViews.toLocaleString();
+        const themedGlass =
+          vcStyle === "themed"
+            ? buildSocialGlass(appearance, {
+                themedSurface: customCardSurface,
+                inheritGlow: glowOn,
+                variant: "pill",
+                finish: "themed",
+                glow: glowOn,
+                glowColor: viewsGlowHex,
+              })
+            : null;
         const vcClass =
-          vcStyle === "solid"
-            ? "rounded-full bg-white text-black border border-transparent px-3 py-1 font-semibold"
-            : vcStyle === "minimal"
-              ? "border border-transparent px-1 py-1"
-              : vcStyle === "pill"
-                ? "rounded-full bg-white/[0.06] border border-white/[0.12] px-3 py-1"
-                : "rounded-lg bg-white/[0.03] border border-white/[0.06] px-2.5 py-1";
+          vcStyle === "themed"
+            ? "relative overflow-hidden rounded-full border px-3 py-1"
+            : vcStyle === "solid"
+              ? "rounded-full bg-white text-black border border-transparent px-3 py-1 font-semibold"
+              : vcStyle === "minimal"
+                ? "border border-transparent px-1 py-1"
+                : vcStyle === "pill"
+                  ? "rounded-full bg-white/[0.06] border border-white/[0.12] px-3 py-1"
+                  : "rounded-lg bg-white/[0.03] border border-white/[0.06] px-2.5 py-1";
         inner = (
           <div
+            data-dl-depth-surface={vcStyle === "themed" ? true : undefined}
+            data-dl-glow={vcStyle === "themed" && Boolean(themedGlass?.glowShadow) ? true : undefined}
             className={`inline-flex items-center gap-1.5 font-mono text-[11px] leading-4 whitespace-nowrap tabular-nums ${vcClass}`}
             style={{
-              color: vcStyle === "solid" ? "#000000" : customColor,
+              ...(themedGlass ? themedGlass.style : {}),
+              color: vcTextColor ?? (vcStyle === "solid" ? "#000000" : customColor),
               textShadow: glowOn ? `0 0 10px ${viewsGlowHex}88` : "none",
             }}
           >
-            {vcShowIcon && (
-              <Eye className="w-3.5 h-3.5 opacity-80" />
+            {vcStyle === "themed" && borderStyleMode === "beam" && !isMinimal && (
+              <SocialSurfaceBeam accent={effectiveAccent} secondary={appearance.secondaryAccent} />
             )}
-            <span>{vcText}</span>
+            {vcShowIcon && (
+              <Eye
+                className="relative w-3.5 h-3.5 opacity-90 shrink-0"
+                style={{
+                  color:
+                    vcIconColor ??
+                    (vcStyle === "solid" ? "#000000" : vcTextColor || customColor),
+                }}
+              />
+            )}
+            <span className="relative">{vcText}</span>
             {vcLabel.trim() && (
-              <span className="opacity-70">{vcLabel.trim()}</span>
+              <span className="relative opacity-70">{vcLabel.trim()}</span>
             )}
           </div>
         );
@@ -3375,17 +3470,10 @@ export function ProfileExperience({
     });
     const isFullViewport = mobileCanvasPreview || (!cardOnly && !previewMode);
 
-    const toViewportPos = (x: number, y: number, w: number, _h: number): React.CSSProperties => {
-      const centerX = x + w / 2;
-      const nearCenter = Math.abs(centerX - CUSTOM_STAGE_W / 2) < 320;
-      const tx = Math.max(0, Math.min(1, x / Math.max(1, CUSTOM_STAGE_W - w)));
-      return {
-        left: nearCenter
-          ? `calc(50% + ${Math.round(x - CUSTOM_STAGE_W / 2)}px)`
-          : `calc(${(tx * 100).toFixed(3)}% - ${Math.round(tx * w)}px)`,
-        top: `calc(50% + ${Math.round(y - CUSTOM_STAGE_H / 2)}px)`,
-      };
-    };
+    const toViewportPos = (x: number, y: number, _w: number, _h: number): React.CSSProperties => ({
+      left: `calc(50% + ${Math.round(x - CUSTOM_STAGE_W / 2)}px)`,
+      top: `calc(50% + ${Math.round(y - CUSTOM_STAGE_H / 2)}px)`,
+    });
 
     const resolveViewportCardStyle = (): React.CSSProperties => {
       if (!isFullViewport) {
@@ -3540,6 +3628,10 @@ export function ProfileExperience({
           lyricsBarBorderColor={lyricsPlayerCfg?.lyricsBarBorderColor}
           lyricsBarBorderOpacity={lyricsPlayerCfg?.lyricsBarBorderOpacity}
           lyricsBarBorderWidth={lyricsPlayerCfg?.lyricsBarBorderWidth}
+          lyricsAnimation={lyricsPlayerCfg?.lyricsAnimation}
+          lyricsGlow={lyricsPlayerCfg?.lyricsGlow}
+          lyricsGlowColor={lyricsPlayerCfg?.lyricsGlowColor}
+          lyricsGlowIntensity={lyricsPlayerCfg?.lyricsGlowIntensity}
           onLyricsLineCountChange={onLyricsLineCountChange}
           entryAnimation={music.style ? resolvedMusicStyle?.entryAnimation : undefined}
           tiltEnabled={resolvedMusicStyle?.tiltEnabled ?? false}
@@ -3865,7 +3957,7 @@ export function ProfileExperience({
                   ? { right: "calc(100% + 14px)" }
                   : { left: "calc(100% + 14px)" }),
                 ...canvasTransformStyle(canvas.containerTransforms?.["widget:mc_character"]),
-                zIndex: 23,
+                zIndex: 30,
               }}
             >
               <NameMCCharacter
@@ -3888,7 +3980,7 @@ export function ProfileExperience({
                   ? { right: "calc(100% + 14px)" }
                   : { left: "calc(100% + 14px)" }),
                 ...canvasTransformStyle(canvas.containerTransforms?.["widget:roblox_character"]),
-                zIndex: 23,
+                zIndex: 30,
               }}
             >
               <RobloxCharacter
@@ -3931,7 +4023,7 @@ export function ProfileExperience({
                 width: charW,
                 height: charH,
                 ...canvasTransformStyle(canvas.containerTransforms?.["widget:mc_character"]),
-                zIndex: 23,
+                zIndex: 30,
               }}
             >
               <NameMCCharacter
@@ -3967,7 +4059,7 @@ export function ProfileExperience({
                 width: charW,
                 height: charH,
                 ...canvasTransformStyle(canvas.containerTransforms?.["widget:roblox_character"]),
-                zIndex: 23,
+                zIndex: 30,
               }}
             >
               <RobloxCharacter
@@ -4142,26 +4234,46 @@ export function ProfileExperience({
         const vcCompact = viewStyleOverride?.viewCounterCompact ?? profile.viewCounterCompact ?? false;
         const vcLabel = (viewStyleOverride?.viewCounterLabel ?? profile.viewCounterLabel ?? "").trim();
         const vcTextColor =
-          viewStyleOverride?.textColor && viewStyleOverride.textColor !== "original"
-            ? viewStyleOverride.textColor
-            : undefined;
+          (viewStyleOverride?.viewCounterTextColor ||
+            (viewStyleOverride?.textColor && viewStyleOverride.textColor !== "original" ? viewStyleOverride.textColor : "") ||
+            profile.viewCounterTextColor ||
+            "").trim() || undefined;
+        const vcIconColor =
+          (viewStyleOverride?.viewCounterIconColor || profile.viewCounterIconColor || "").trim() || undefined;
+        const vcGlowOn = Boolean(viewStyleOverride?.glow);
+        const vcGlowHex = normalizeGlowColor(viewStyleOverride?.glowColor || appearance.accentColor);
         const vcBoxStyle = viewStyleOverride
           ? buildItemBoxStyle({ x: 0, y: 0, style: viewStyleOverride })
           : {};
         const vcText = vcCompact
           ? Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 }).format(displayViews)
           : displayViews.toLocaleString();
+        const themedGlass =
+          vcStyle === "themed"
+            ? buildSocialGlass(appearance, {
+                themedSurface: cardStyle,
+                inheritGlow: vcGlowOn,
+                variant: "pill",
+                finish: "themed",
+                glow: vcGlowOn,
+                glowColor: vcGlowHex,
+              })
+            : null;
         const styleClass =
-          vcStyle === "solid"
-            ? "rounded-full bg-white text-black border border-transparent px-3 py-1.5 font-semibold shadow-lg"
-            : vcStyle === "minimal"
-              ? "border border-transparent px-1.5 py-1.5 text-zinc-300"
-              : vcStyle === "pill"
-                ? "rounded-full bg-black/75 border border-white/15 backdrop-blur-md px-3.5 py-1.5 text-white"
-                : "dl-glass rounded-full px-3 py-1.5 text-zinc-200";
+          vcStyle === "themed"
+            ? "overflow-hidden rounded-full border px-3.5 py-1.5 text-zinc-200"
+            : vcStyle === "solid"
+              ? "rounded-full bg-white text-black border border-transparent px-3 py-1.5 font-semibold shadow-lg"
+              : vcStyle === "minimal"
+                ? "border border-transparent px-1.5 py-1.5 text-zinc-300"
+                : vcStyle === "pill"
+                  ? "rounded-full bg-black/75 border border-white/15 backdrop-blur-md px-3.5 py-1.5 text-white"
+                  : "dl-glass rounded-full px-3 py-1.5 text-zinc-200";
         return (
           <div
             {...presetContainerAttrs("views")}
+            data-dl-depth-surface={vcStyle === "themed" ? true : undefined}
+            data-dl-glow={vcStyle === "themed" && Boolean(themedGlass?.glowShadow) ? true : undefined}
             className={`${previewMode ? "absolute" : "fixed"} ${
               profile.viewCounterPosition === "top-right"
                 ? "top-4 right-4"
@@ -4174,19 +4286,28 @@ export function ProfileExperience({
                   : "bottom-4 right-4"
             } z-30 inline-flex items-center gap-1.5 font-mono text-[11px] leading-4 whitespace-nowrap ${styleClass}`}
             style={{
+              ...(themedGlass ? themedGlass.style : {}),
               ...presetOffsetStyle("views"),
               ...vcBoxStyle,
-              ...(vcTextColor && vcStyle !== "solid" ? { color: vcTextColor } : {}),
+              ...(vcTextColor ? { color: vcTextColor } : vcStyle === "solid" ? { color: "#000000" } : {}),
+              ...(vcGlowOn ? { textShadow: `0 0 10px ${vcGlowHex}cc, 0 0 20px ${vcGlowHex}88` } : {}),
             }}
           >
+            {vcStyle === "themed" && borderStyleMode === "beam" && !isMinimal && (
+              <SocialSurfaceBeam accent={effectiveAccent} secondary={appearance.secondaryAccent} />
+            )}
             {vcShowIcon && (
               <Eye
-                className="w-3.5 h-3.5"
-                style={{ color: vcStyle === "solid" ? "#000000" : vcTextColor || appearance.accentColor }}
+                className="relative w-3.5 h-3.5 shrink-0"
+                style={{
+                  color:
+                    vcIconColor ??
+                    (vcStyle === "solid" ? "#000000" : vcTextColor || appearance.accentColor),
+                }}
               />
             )}
-            <span>{vcText}</span>
-            {vcLabel && <span className="opacity-70">{vcLabel}</span>}
+            <span className="relative">{vcText}</span>
+            {vcLabel && <span className="relative opacity-70">{vcLabel}</span>}
           </div>
         );
       })()}
@@ -4200,17 +4321,7 @@ export function ProfileExperience({
         initial={entered ? entryInitial : entryHidden}
         animate={entryControls}
         style={customMaxWidthStyle}
-        className={`relative z-10 w-full ${customMaxWidthStyle ? "" : maxWidthClass} ${
-          cardOnly
-            ? ""
-            : music.showPlayer &&
-                (music.playerStyle ?? "dock") === "dock" &&
-                !music.startCollapsed &&
-                (music.playerPosition ?? "bottom-left").startsWith("bottom") &&
-                !previewMode
-              ? "pb-10"
-              : "pb-0"
-        }`}
+        className={`relative z-10 w-full overflow-visible ${customMaxWidthStyle ? "" : maxWidthClass}`}
       >
         {/* Phase 2: 60fps Audio-Reactive Halo driven directly by --dl-beat CSS var */}
         {appearance.audioReactive && !isCompact && (
@@ -4254,7 +4365,7 @@ export function ProfileExperience({
             setTilt({ x: -py * strength * 1.4, y: px * strength * 1.4 });
           }}
           onMouseLeave={() => setTilt({ x: 0, y: 0 })}
-          className={`relative overflow-hidden ${isLyricsCard ? "flex flex-col" : ""} ${cardMotionClass}`}
+          className={`relative overflow-visible ${isLyricsCard ? "flex flex-col" : ""} ${cardMotionClass}`}
         >
           {renderCardSurfaceLayers()}
           {/* Optional Profile Banner Header (compatible cards only: not Classic, not Compact) */}
@@ -4267,6 +4378,8 @@ export function ProfileExperience({
               }
               style={{
                 height: `${resolvedBannerPx}px`,
+                borderTopLeftRadius: `${appearance.borderRadius}px`,
+                borderTopRightRadius: `${appearance.borderRadius}px`,
                 ...(isLyricsCard
                   ? {
                       maskImage:
@@ -4399,11 +4512,13 @@ export function ProfileExperience({
 
               {music.showPlayer && (
                 <div
-                  className="mt-auto pt-4"
+                  className="mt-auto pt-4 overflow-hidden"
                   style={{
                     marginLeft: `-${lyricsCardPadPx}px`,
                     marginRight: `-${lyricsCardPadPx}px`,
                     width: `calc(100% + ${lyricsCardPadPx * 2}px)`,
+                    borderBottomLeftRadius: `${Math.max(0, appearance.borderRadius - 1)}px`,
+                    borderBottomRightRadius: `${Math.max(0, appearance.borderRadius - 1)}px`,
                   }}
                 >
                   {renderLyricsBlock()}
@@ -4666,6 +4781,10 @@ export function ProfileExperience({
                 lyricsBarBorderColor={lyricsPlayerCfg?.lyricsBarBorderColor}
                 lyricsBarBorderOpacity={lyricsPlayerCfg?.lyricsBarBorderOpacity}
                 lyricsBarBorderWidth={lyricsPlayerCfg?.lyricsBarBorderWidth}
+                lyricsAnimation={lyricsPlayerCfg?.lyricsAnimation}
+                lyricsGlow={lyricsPlayerCfg?.lyricsGlow}
+                lyricsGlowColor={lyricsPlayerCfg?.lyricsGlowColor}
+                lyricsGlowIntensity={lyricsPlayerCfg?.lyricsGlowIntensity}
           onLyricsLineCountChange={onLyricsLineCountChange}
               />
             </>

@@ -181,10 +181,20 @@ const canvasItemStyleSchema = z
     bioSpeedMs: z.number().int().min(1200).max(8000).optional(),
     nameFontSize: z.number().min(16).max(56).optional(),
     usernameEffect: z.enum(["none", "glow", "shimmer", "typewriter"]).optional(),
-    viewCounterStyle: z.enum(["glass", "pill", "minimal", "solid"]).optional(),
+    viewCounterStyle: z.enum(["themed", "glass", "pill", "minimal", "solid"]).optional(),
     viewCounterShowIcon: z.boolean().optional(),
     viewCounterCompact: z.boolean().optional(),
     viewCounterLabel: z.string().max(24).optional(),
+    viewCounterIconColor: z
+      .string()
+      .max(32)
+      .refine((v) => v === "" || /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(v))
+      .optional(),
+    viewCounterTextColor: z
+      .string()
+      .max(32)
+      .refine((v) => v === "" || /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(v))
+      .optional(),
   })
   .optional();
 
@@ -261,10 +271,20 @@ const profileConfigBaseSchema = z.object({
     baseViews: z.number().int().min(0).max(10_000_000).default(236),
     viewCountMode: z.enum(["per-ip", "per-ip-daily"]).default("per-ip"),
     viewCounterPosition: z.enum(["footer", "top-right", "bottom-right"]).default("footer"),
-    viewCounterStyle: z.enum(["glass", "pill", "minimal", "solid"]).default("glass"),
+    viewCounterStyle: z.enum(["themed", "glass", "pill", "minimal", "solid"]).default("glass"),
     viewCounterShowIcon: z.boolean().default(true),
     viewCounterCompact: z.boolean().default(false),
     viewCounterLabel: z.string().max(24).default(""),
+    viewCounterIconColor: z
+      .string()
+      .max(32)
+      .refine((v) => v === "" || /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(v))
+      .optional(),
+    viewCounterTextColor: z
+      .string()
+      .max(32)
+      .refine((v) => v === "" || /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(v))
+      .optional(),
   }),
   intro: z.object({
     enabled: z.boolean().default(true),
@@ -433,7 +453,7 @@ const profileConfigBaseSchema = z.object({
     donatorAnimated: z.boolean().optional(),
   }),
   music: z.object({
-    showPlayer: z.boolean().default(true),
+    showPlayer: z.boolean().default(false),
     sourceMode: z.enum(["upload", "embed"]).default("upload"),
     embedUrl: z
       .string()
@@ -474,7 +494,7 @@ const profileConfigBaseSchema = z.object({
         "waveform",
         "marquee",
       ])
-      .default("dock"),
+      .default("invisible"),
     playerPosition: z
       .enum([
         "inline",
@@ -530,6 +550,10 @@ const profileConfigBaseSchema = z.object({
           lyricsBarBorderColor: z.string().max(32).optional(),
           lyricsBarBorderOpacity: z.number().min(0).max(1).optional(),
           lyricsBarBorderWidth: z.number().min(0).max(6).optional(),
+          lyricsAnimation: z.enum(["none", "smooth", "blur", "slide", "karaoke"]).optional(),
+          lyricsGlow: z.boolean().optional(),
+          lyricsGlowColor: z.string().max(32).optional(),
+          lyricsGlowIntensity: z.number().min(0.2).max(2).optional(),
         })
       )
       .optional(),
@@ -742,7 +766,7 @@ const profileConfigBaseSchema = z.object({
             showCharacter: z.boolean().optional(),
             characterYaw: z.number().min(-180).max(180).optional(),
             characterInteractive3D: z.boolean().optional(),
-            characterSize: z.number().min(100).max(280).optional(),
+            characterSize: z.number().min(80).max(420).optional(),
           })
         )
         .optional(),
@@ -896,8 +920,8 @@ const profileConfigBaseSchema = z.object({
         .record(
           z.string().max(64),
           z.object({
-            x: z.number().min(-400).max(1400),
-            y: z.number().min(-400).max(900),
+            x: z.number().min(-1600).max(2400),
+            y: z.number().min(-1200).max(1600),
             w: z.number().min(24).max(960).optional(),
             h: z.number().min(20).max(700).optional(),
             z: z.number().int().min(1).max(50).optional(),
@@ -1161,10 +1185,10 @@ export const DEFAULT_PROFILE_CONFIG: ProfileConfig = {
     profileShader: "none",
   },
   music: {
-    showPlayer: true,
+    showPlayer: false,
     sourceMode: "upload",
     embedUrl: "",
-    playerStyle: "dock",
+    playerStyle: "invisible",
     playerPosition: "bottom-left",
     playerGap: 16,
     playerOpacity: 0.78,

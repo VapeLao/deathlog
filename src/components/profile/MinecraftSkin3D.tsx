@@ -74,6 +74,9 @@ export function MinecraftSkin3D({
   className?: string;
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
+  const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
+  const sizeRef = useRef<{ width: number; height: number }>({ width: Math.round(height * 0.68), height });
   const [failed, setFailed] = useState(false);
   const yawRef = useRef((yawDeg * Math.PI) / 180);
   const pitchRef = useRef(0.08);
@@ -89,6 +92,18 @@ export function MinecraftSkin3D({
 
   const clean = username.trim().replace(/^@/, "");
   const width = Math.round(height * 0.68);
+  sizeRef.current = { width, height };
+
+  useEffect(() => {
+    const renderer = rendererRef.current;
+    const camera = cameraRef.current;
+    if (!renderer || !camera) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    renderer.setPixelRatio(dpr);
+    renderer.setSize(width, height);
+    camera.aspect = width / Math.max(1, height);
+    camera.updateProjectionMatrix();
+  }, [width, height]);
 
   useEffect(() => {
     if (!clean) return;
@@ -104,17 +119,20 @@ export function MinecraftSkin3D({
       return;
     }
 
+    const { width: initW, height: initH } = sizeRef.current;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     renderer.setPixelRatio(dpr);
-    renderer.setSize(width, height);
+    renderer.setSize(initW, initH);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     mount.innerHTML = "";
     mount.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(30, width / height, 0.1, 100);
+    const camera = new THREE.PerspectiveCamera(30, initW / Math.max(1, initH), 0.1, 100);
     camera.position.set(0, 1.5, 42);
     camera.lookAt(0, 0.5, 0);
+    rendererRef.current = renderer;
+    cameraRef.current = camera;
 
     const ambient = new THREE.AmbientLight(0xffffff, 1.15);
     scene.add(ambient);
@@ -374,6 +392,8 @@ export function MinecraftSkin3D({
     return () => {
       disposed = true;
       cancelAnimationFrame(rafId);
+      if (rendererRef.current === renderer) rendererRef.current = null;
+      if (cameraRef.current === camera) cameraRef.current = null;
       renderer.dispose();
       scene.traverse((obj) => {
         if (obj instanceof THREE.Mesh) {
@@ -383,7 +403,7 @@ export function MinecraftSkin3D({
         }
       });
     };
-  }, [clean, width, height]);
+  }, [clean]);
 
   if (!clean) return null;
 

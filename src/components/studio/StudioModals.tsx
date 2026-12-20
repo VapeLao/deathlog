@@ -703,10 +703,10 @@ export function ProfileWidgetModal({
             {selected === "discord-presence" && (
               <div className="rounded-xl border border-white/[0.1] bg-[#0F0F13] px-3.5 py-2.5 flex items-center justify-between gap-3">
                 <div className="flex items-center gap-3 min-w-0">
-                  <div className="relative w-9 h-9 rounded-full bg-white/[0.08] border border-white/15 flex items-center justify-center shrink-0">
-                    <SocialPlatformIcon platform="discord" className="w-4 h-4 text-white" />
+                  <div className="relative flex items-center justify-center shrink-0">
+                    <SocialPlatformIcon platform="discord" className="w-5 h-5 text-white" />
                     {localDiscord.syncStatusDot && (
-                      <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-400 border-2 border-[#0F0F13]" />
+                      <span className="absolute -bottom-0.5 -right-1 w-2 h-2 rounded-full bg-emerald-400 border border-[#0F0F13]" />
                     )}
                   </div>
                   <div className="min-w-0">
@@ -744,9 +744,7 @@ export function ProfileWidgetModal({
                 }}
               >
                 <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-9 h-9 rounded-xl bg-white/[0.08] border border-white/15 flex items-center justify-center shrink-0">
-                    <SocialPlatformIcon platform="discord" className="w-4 h-4 text-white" />
-                  </div>
+                  <SocialPlatformIcon platform="discord" className="w-5 h-5 text-white shrink-0" />
                   <div className="min-w-0">
                     <div
                       className="text-xs font-semibold truncate"

@@ -309,6 +309,7 @@ export function MusicPlayerStyleGrid({
   accentColor,
   hasPlaylist = true,
   showTrackNav = false,
+  compact = false,
 }: {
   value: ProfileConfig["music"]["playerStyle"];
   onChange: (next: ProfileConfig["music"]["playerStyle"]) => void;
@@ -322,6 +323,7 @@ export function MusicPlayerStyleGrid({
   accentColor?: string;
   hasPlaylist?: boolean;
   showTrackNav?: boolean;
+  compact?: boolean;
 }) {
   const playBg =
     playButtonColor && /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(playButtonColor.trim())
@@ -413,7 +415,13 @@ export function MusicPlayerStyleGrid({
       <div className={`${cls} bg-gradient-to-br from-white/40 to-white/10 border border-white/15 shrink-0`} />
     );
   return (
-    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+    <div
+      className={
+        compact
+          ? "grid grid-cols-2 sm:grid-cols-3 gap-2.5"
+          : "grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4"
+      }
+    >
       {MUSIC_PLAYER_STYLES.map((style) => {
         const active = value === style.id;
         const spotifyLyricsLocked = style.id === "lyrics" && spotifyBlocksLyrics;
@@ -440,7 +448,9 @@ export function MusicPlayerStyleGrid({
                       : undefined
             }
             onClick={() => !locked && onChange(style.id)}
-            className={`dl-style-tile group relative w-full h-full text-left rounded-2xl p-4 transition flex flex-col overflow-hidden ${
+            className={`dl-style-tile group relative w-full h-full text-left transition flex flex-col overflow-hidden ${
+              compact ? "rounded-xl p-3" : "rounded-2xl p-4"
+            } ${
               locked && !premiumLocked
                 ? "dl-studio-subcard opacity-65 cursor-not-allowed"
                 : active
@@ -448,34 +458,34 @@ export function MusicPlayerStyleGrid({
                   : "dl-studio-subcard hover:border-white/30 hover:bg-white/[0.04] cursor-pointer"
             }`}
           >
-            <div className="flex items-center justify-between gap-2 mb-3 min-h-[20px]">
+            <div className={`flex items-center justify-between gap-1.5 ${compact ? "mb-2 min-h-[16px]" : "mb-3 min-h-[20px]"}`}>
               <span
-                className={`text-sm font-medium truncate ${
+                className={`${compact ? "text-xs" : "text-sm"} font-medium truncate ${
                   active ? "text-white" : "text-zinc-200"
                 }`}
               >
                 {style.label}
                 {!premiumLocked && spotifyLyricsLocked && (
-                  <span className="ml-1.5 text-[11px] font-normal text-zinc-500">No Spotify</span>
+                  <span className="ml-1.5 text-[10.5px] font-normal text-zinc-500">No Spotify</span>
                 )}
                 {!premiumLocked && !spotifyLyricsLocked && lyricsLocked && (
-                  <span className="ml-1.5 text-[11px] font-normal text-zinc-500">No lyrics</span>
+                  <span className="ml-1.5 text-[10.5px] font-normal text-zinc-500">No lyrics</span>
                 )}
                 {!premiumLocked && playlistLocked && (
-                  <span className="ml-1.5 text-[11px] font-normal text-zinc-500">No playlist</span>
+                  <span className="ml-1.5 text-[10.5px] font-normal text-zinc-500">No playlist</span>
                 )}
               </span>
               {!premiumLocked && locked ? (
-                <Lock className="w-4 h-4 text-zinc-500 shrink-0" />
+                <Lock className={`${compact ? "w-3.5 h-3.5" : "w-4 h-4"} text-zinc-500 shrink-0`} />
               ) : active ? (
-                <span className="w-4 h-4 rounded-full bg-white text-black flex items-center justify-center shrink-0">
+                <span className={`${compact ? "w-3.5 h-3.5" : "w-4 h-4"} rounded-full bg-white text-black flex items-center justify-center shrink-0`}>
                   <Check className="w-2.5 h-2.5 stroke-[3]" />
                 </span>
               ) : null}
             </div>
 
-            <div className="h-36 w-full flex items-center justify-center px-2 overflow-hidden">
-              <div className="w-full max-w-[244px] flex items-center justify-center">
+            <div className={`${compact ? "h-24 px-1" : "h-36 px-2"} w-full flex items-center justify-center overflow-hidden`}>
+              <div className={`w-full max-w-[244px] flex items-center justify-center ${compact ? "scale-[0.86] origin-center" : ""}`}>
               {/* 1. Background Audio — centered pulsing audio-wave equalizer */}
               {style.id === "invisible" && (
                 <div className="flex items-center justify-center gap-[3px] h-9">
@@ -866,6 +876,7 @@ export function MusicPositionGrid({
   inlineDisabledReason = "Disable 3D Card to use Inline position",
   playerGap = 16,
   onGapChange,
+  compact = false,
 }: {
   value: ProfileConfig["music"]["playerPosition"];
   onChange: (next: ProfileConfig["music"]["playerPosition"]) => void;
@@ -875,6 +886,7 @@ export function MusicPositionGrid({
   inlineDisabledReason?: string;
   playerGap?: number;
   onGapChange?: (next: number) => void;
+  compact?: boolean;
 }) {
   const accent =
     accentColor && /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(accentColor.trim())
@@ -1036,7 +1048,7 @@ export function MusicPositionGrid({
 
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+      <div className={compact ? "grid grid-cols-3 gap-2" : "grid grid-cols-1 sm:grid-cols-3 gap-4"}>
         {items.map((pos) => {
           const active = value === pos.id;
           const isLocked = pos.id === "inline" && inlineDisabled;
@@ -1047,7 +1059,9 @@ export function MusicPositionGrid({
               disabled={isLocked}
               title={isLocked ? inlineDisabledReason : undefined}
               onClick={() => !isLocked && onChange(pos.id)}
-              className={`dl-style-tile group relative text-left rounded-2xl p-4 transition flex flex-col gap-3 ${
+              className={`dl-style-tile group relative text-left transition flex flex-col ${
+                compact ? "rounded-xl p-2.5 gap-2" : "rounded-2xl p-4 gap-3"
+              } ${
                 isLocked
                   ? "dl-studio-subcard opacity-55 cursor-not-allowed"
                   : active
@@ -1055,21 +1069,25 @@ export function MusicPositionGrid({
                     : "dl-studio-subcard hover:border-white/30 hover:bg-white/[0.04] cursor-pointer"
               }`}
             >
-              <div className="flex items-center justify-between gap-2 min-h-[20px]">
-                <span className={`text-sm font-medium truncate ${active ? "text-white" : "text-zinc-300"}`}>
+              <div className={`flex items-center justify-between gap-1 ${compact ? "min-h-[15px]" : "min-h-[20px]"}`}>
+                <span className={`${compact ? "text-[11px]" : "text-sm"} font-medium truncate ${active ? "text-white" : "text-zinc-300"}`}>
                   {pos.label}
                 </span>
                 {isLocked ? (
-                  <Lock className="w-4 h-4 text-zinc-500 shrink-0" />
+                  <Lock className={`${compact ? "w-3 h-3" : "w-4 h-4"} text-zinc-500 shrink-0`} />
                 ) : active ? (
-                  <span className="w-4 h-4 rounded-full bg-white text-black flex items-center justify-center shrink-0">
+                  <span className={`${compact ? "w-3.5 h-3.5" : "w-4 h-4"} rounded-full bg-white text-black flex items-center justify-center shrink-0`}>
                     <Check className="w-2.5 h-2.5 stroke-[3]" />
                   </span>
                 ) : null}
               </div>
 
               {/* Mini viewport showing the selected player style in this exact position */}
-              <div className="relative h-28 w-full rounded-xl bg-[#08080b] border border-white/[0.08] overflow-hidden flex items-center justify-center px-3">
+              <div
+                className={`relative ${
+                  compact ? "h-16 rounded-lg px-2" : "h-28 rounded-xl px-3"
+                } w-full bg-[#08080b] border border-white/[0.08] overflow-hidden flex items-center justify-center`}
+              >
                 {pos.id === "inline" ? (
                   <div className="w-[120px] rounded-xl bg-[#131318] border border-white/[0.12] p-2 flex flex-col items-center gap-1.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] transition-transform duration-200 group-hover:scale-105">
                     <div className="w-full flex items-center gap-1.5 px-0.5">

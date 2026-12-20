@@ -779,14 +779,9 @@ export function MemberSettingsPanel({
 
         {/* Icon Accent Color */}
         <section className="dl-studio-card md:col-span-6 lg:col-span-4 min-w-0 h-full p-5 flex flex-col justify-between gap-3 overflow-hidden">
-          <div className="flex items-center justify-between gap-2 min-w-0">
-            <div className="flex items-center gap-2 min-w-0">
-              <Palette className="w-4 h-4 text-zinc-500 shrink-0" />
-              <h2 className="text-[13px] font-semibold text-white truncate">Icon Accent Color</h2>
-            </div>
-            <span className="font-mono tabular-nums text-[11px] text-zinc-400 shrink-0">
-              {iconHex}
-            </span>
+          <div className="flex items-center gap-2 min-w-0">
+            <Palette className="w-4 h-4 text-zinc-500 shrink-0" />
+            <h2 className="text-[13px] font-semibold text-white truncate">Icon Accent Color</h2>
           </div>
 
           <div className="flex flex-1 flex-col justify-center gap-3 min-w-0">
@@ -800,7 +795,7 @@ export function MemberSettingsPanel({
                 />
                 <div className="min-w-0">
                   <div className="text-xs font-medium text-white">Studio Icons</div>
-                  <div className="text-[11px] text-zinc-500 truncate">Pick any custom hex</div>
+                  <div className="text-[11px] text-zinc-500 truncate">Pick any custom color</div>
                 </div>
               </div>
               {iconHex !== "#FFFFFF" && (
@@ -924,18 +919,16 @@ export function MemberSettingsPanel({
           {discordVerified ? (
             <div className="flex flex-1 flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0">
-                <div className="w-10 h-10 rounded-full overflow-hidden border border-white/[0.1] bg-[#17171C] flex items-center justify-center shrink-0">
-                  {discordAvatarUrl ? (
-                    <img
-                      src={discordAvatarUrl}
-                      alt={discordUsername || "Discord"}
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover"
-                    />
-                  ) : (
-                    <SocialPlatformIcon platform="discord" colored className="w-4 h-4" />
-                  )}
-                </div>
+                {discordAvatarUrl ? (
+                  <img
+                    src={discordAvatarUrl}
+                    alt={discordUsername || "Discord"}
+                    referrerPolicy="no-referrer"
+                    className="w-9 h-9 rounded-full object-cover shrink-0"
+                  />
+                ) : (
+                  <SocialPlatformIcon platform="discord" colored className="w-5 h-5 shrink-0" />
+                )}
                 <div className="min-w-0">
                   <div className="text-xs font-semibold text-white truncate">
                     {discordUsername ? `@${discordUsername}` : "Discord Connected"}
@@ -980,9 +973,7 @@ export function MemberSettingsPanel({
           ) : (
             <div className="flex flex-1 flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-full border border-white/[0.08] bg-black/60 flex items-center justify-center shrink-0">
-                  <SocialPlatformIcon platform="discord" className="w-4 h-4 text-zinc-400" />
-                </div>
+                <SocialPlatformIcon platform="discord" className="w-5 h-5 text-zinc-300 shrink-0" />
                 <div>
                   <div className="text-xs font-medium text-white">Discord</div>
                   <div className="text-[11px] text-zinc-500">Sync live status &amp; avatar</div>

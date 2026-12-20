@@ -20,6 +20,7 @@ import {
 import { MusicPlaylist, ProfileConfig } from "@/lib/types";
 import { parseLrc, splitPlainLyrics, synthesizeTimedLines, type LyricLine } from "@/lib/lyrics";
 import { getProfileFontCss } from "@/lib/fonts";
+import { normalizeGlowColor } from "@/lib/glow-color";
 import { canvasTransformStyle } from "@/lib/canvas-transform";
 import {
   buildSoundCloudIframeSrc,
@@ -107,6 +108,10 @@ interface Props {
   lyricsBarBorderColor?: string;
   lyricsBarBorderOpacity?: number;
   lyricsBarBorderWidth?: number;
+  lyricsAnimation?: "none" | "smooth" | "blur" | "slide" | "karaoke";
+  lyricsGlow?: boolean;
+  lyricsGlowColor?: string;
+  lyricsGlowIntensity?: number;
   /** Main card surface (background + blur) used when a lyrics zone matches the card. */
   cardSurfaceStyle?: React.CSSProperties;
   audioReactive?: boolean;
@@ -453,6 +458,10 @@ export function MusicPlayerDock({
   lyricsBarBorderColor = "#FFFFFF",
   lyricsBarBorderOpacity = 0.16,
   lyricsBarBorderWidth = 1,
+  lyricsAnimation = "smooth",
+  lyricsGlow = false,
+  lyricsGlowColor = "#FFFFFF",
+  lyricsGlowIntensity = 1,
   cardSurfaceStyle,
   audioReactive = false,
   beatTargetRef,
@@ -520,6 +529,9 @@ export function MusicPlayerDock({
   const scWidgetRef = useRef<SCWidgetInstance | null>(null);
   const scReadyRef = useRef(false);
   const scPendingPlayRef = useRef(false);
+  const scLoadedUrlRef = useRef("");
+  const scInitialSrcRef = useRef("");
+  const scClockRef = useRef<{ time: number; perf: number } | null>(null);
   const scClipStartRef = useRef(0);
   const scClipEndRef = useRef(25);
   const analyserRef = useRef<AnalyserNode | null>(null);
@@ -821,17 +833,47 @@ export function MusicPlayerDock({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [volume, muted, startingVolumeMode, configuredVolume, effectiveAudioUrl, soundcloudUrl]);
 
-  // Bind official SoundCloud Widget API when playing a SoundCloud track
+  // Bind official SoundCloud Widget API once per mounted iframe, and reuse it via widget.load()
+  // across track switches so switching SoundCloud tracks doesn't reboot the entire iframe bundle.
   useEffect(() => {
     if (!isSoundCloud || !soundcloudUrl) {
       scWidgetRef.current = null;
       scReadyRef.current = false;
       scPendingPlayRef.current = false;
+      scLoadedUrlRef.current = "";
+      scInitialSrcRef.current = "";
+      scClockRef.current = null;
       return;
     }
+
+    // If the widget is already mounted and ready, load the new track in-place without recreating the iframe.
+    if (scWidgetRef.current && scReadyRef.current && scLoadedUrlRef.current && scLoadedUrlRef.current !== soundcloudUrl) {
+      const shouldAuto = Boolean(scPendingPlayRef.current || pendingPlayRef.current || playing);
+      scLoadedUrlRef.current = soundcloudUrl;
+      scClockRef.current = null;
+      const widget = scWidgetRef.current;
+      widget.load(soundcloudUrl, {
+        auto_play: shouldAuto,
+        callback: undefined,
+      });
+      widget.setVolume(Math.round(getEffectiveVolume() * 100));
+      if (shouldAuto) {
+        scPendingPlayRef.current = false;
+        pendingPlayRef.current = false;
+        widget.play();
+      }
+      widget.getDuration((ms) => {
+        const loadedDur = Number.isFinite(ms) && ms > 0 ? ms / 1000 : 0;
+        if (loadedDur > 0) setDuration(loadedDur);
+      });
+      return;
+    }
+
+    if (scWidgetRef.current) return;
+
     let cancelled = false;
     scReadyRef.current = false;
-    scWidgetRef.current = null;
+    scLoadedUrlRef.current = soundcloudUrl;
 
     loadSoundCloudWidgetApi().then((Widget) => {
       if (cancelled || !Widget || !scIframeRef.current) return;
@@ -842,16 +884,23 @@ export function MusicPlayerDock({
         if (cancelled) return;
         scReadyRef.current = true;
         widget.setVolume(Math.round(getEffectiveVolume() * 100));
+        // Never block play() waiting for getDuration() roundtrip — start audio immediately!
+        if (requestedClipStart > 0) {
+          widget.seekTo(Math.round(requestedClipStart * 1000));
+          setCurrentTime(requestedClipStart);
+        }
+        if (scPendingPlayRef.current) {
+          scPendingPlayRef.current = false;
+          widget.play();
+        }
         widget.getDuration((ms) => {
           if (cancelled) return;
           const loadedDur = Number.isFinite(ms) && ms > 0 ? ms / 1000 : 0;
           if (loadedDur > 0) setDuration(loadedDur);
           const start = resolveClipStart(requestedClipStart, safeClipLength, loadedDur);
-          setCurrentTime(start);
-          if (start > 0) widget.seekTo(Math.round(start * 1000));
-          if (scPendingPlayRef.current) {
-            scPendingPlayRef.current = false;
-            widget.play();
+          if (start > 0 && Math.abs(start - requestedClipStart) > 0.25) {
+            setCurrentTime(start);
+            widget.seekTo(Math.round(start * 1000));
           }
         });
       });
@@ -859,6 +908,7 @@ export function MusicPlayerDock({
       widget.bind(Widget.Events.PLAY_PROGRESS, (ev) => {
         if (cancelled || !ev || typeof ev.currentPosition !== "number") return;
         const t = ev.currentPosition / 1000;
+        scClockRef.current = { time: t, perf: performance.now() };
         if (t >= scClipEndRef.current - 0.05) {
           widget.pause();
           setCurrentTime(scClipEndRef.current);
@@ -873,16 +923,47 @@ export function MusicPlayerDock({
       });
 
       widget.bind(Widget.Events.PAUSE, () => {
-        if (!cancelled) setPlaying(false);
+        if (!cancelled) {
+          scClockRef.current = null;
+          setPlaying(false);
+        }
       });
 
       widget.bind(Widget.Events.FINISH, () => {
-        if (!cancelled) handleEndedRef.current();
+        if (!cancelled) {
+          scClockRef.current = null;
+          handleEndedRef.current();
+        }
       });
     });
 
     return () => {
-      cancelled = true;
+      // Only tear down if leaving SoundCloud mode or unmounting.
+      if (!isSoundCloud) {
+        cancelled = true;
+        const w = scWidgetRef.current;
+        if (w) {
+          try {
+            w.pause();
+            w.unbind(SC_WIDGET_EVENTS.READY);
+            w.unbind(SC_WIDGET_EVENTS.PLAY_PROGRESS);
+            w.unbind(SC_WIDGET_EVENTS.PLAY);
+            w.unbind(SC_WIDGET_EVENTS.PAUSE);
+            w.unbind(SC_WIDGET_EVENTS.FINISH);
+          } catch {
+            // ignore
+          }
+        }
+        scWidgetRef.current = null;
+        scReadyRef.current = false;
+      }
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isSoundCloud, soundcloudUrl]);
+
+  // Clean up SoundCloud widget on component unmount
+  useEffect(() => {
+    return () => {
       const w = scWidgetRef.current;
       if (w) {
         try {
@@ -899,8 +980,26 @@ export function MusicPlayerDock({
       scWidgetRef.current = null;
       scReadyRef.current = false;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isSoundCloud, soundcloudUrl]);
+  }, []);
+
+  // Smooth 60fps clock interpolation for SoundCloud between widget PLAY_PROGRESS ticks (~250ms)
+  // so synced lyrics and playback scrubber track smoothly without stepping.
+  useEffect(() => {
+    if (!playing || !isSoundCloud) return;
+    let raf = 0;
+    const step = () => {
+      const anchor = scClockRef.current;
+      if (anchor) {
+        const interpolated = anchor.time + (performance.now() - anchor.perf) / 1000;
+        if (interpolated < scClipEndRef.current) {
+          setCurrentTime(interpolated);
+        }
+      }
+      raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, [playing, isSoundCloud]);
 
   const ensureAnalyser = () => {
     const audio = audioRef.current;
@@ -1057,6 +1156,9 @@ export function MusicPlayerDock({
           setPlaying(true);
         } else {
           scPendingPlayRef.current = true;
+          // Send proactive play command in case iframe is already accepting messages
+          scWidgetRef.current?.setVolume(Math.round(getEffectiveVolume() * 100));
+          scWidgetRef.current?.play();
           setPlaying(true);
         }
       }
@@ -1401,15 +1503,19 @@ export function MusicPlayerDock({
     analyserRef.current = null;
   }, [isSameOriginAudio]);
 
+  if (isSoundCloud && soundcloudUrl && !scInitialSrcRef.current) {
+    scInitialSrcRef.current = buildSoundCloudIframeSrc(soundcloudUrl);
+  }
   const audioEl = isSoundCloud ? (
     <iframe
-      key={soundcloudUrl}
+      key="sc-widget"
       ref={scIframeRef}
-      src={buildSoundCloudIframeSrc(soundcloudUrl)}
-      width={166}
-      height={166}
+      src={scInitialSrcRef.current || buildSoundCloudIframeSrc(soundcloudUrl)}
+      width={1}
+      height={1}
+      loading="eager"
       allow="autoplay; encrypted-media"
-      className="fixed -left-[9999px] top-0 w-[166px] h-[166px] opacity-0 pointer-events-none border-0"
+      className="fixed left-0 bottom-0 w-px h-px opacity-[0.001] pointer-events-none border-0"
       aria-hidden="true"
       tabIndex={-1}
       title={displayTitle}
@@ -1949,25 +2055,34 @@ export function MusicPlayerDock({
         else break;
       }
     }
-    // Before the first timestamped line (paused at 0:00 in a preview), show a
-    // representative full lyric line instead of an empty/faded top line.
-    let initialFocusIdx = syncedLines.length >= 3 ? 1 : 0;
-    if (isBare) {
-      const richIdx = syncedLines.findIndex((l) => (l.text || "").trim().length >= 12);
-      if (richIdx >= 0) initialFocusIdx = richIdx;
-    }
-    const effectiveActiveIdx =
-      activeLineIdx >= 0 ? activeLineIdx : isBare ? initialFocusIdx : -1;
+    // Always start from the very first line (index 0) even before playback begins,
+    // so lyrics display from the beginning instead of skipping into the middle.
+    const effectiveActiveIdx = activeLineIdx >= 0 ? activeLineIdx : 0;
     const LYRIC_LINE_H = isBare ? 36 : 22;
     const requestedLyricLines = Math.max(0, Math.round(lyricsVisibleLines));
     const LYRIC_VISIBLE = lyricsAvailable
       ? Math.min(requestedLyricLines, syncedLines.length)
       : Math.max(3, Math.min(9, requestedLyricLines || 3));
     const focusIdx = Math.max(0, effectiveActiveIdx);
-    const windowOffset = Math.max(
-      0,
-      Math.min(focusIdx - Math.floor(LYRIC_VISIBLE / 2), Math.max(0, syncedLines.length - LYRIC_VISIBLE))
-    );
+    const windowOffset =
+      activeLineIdx < 0
+        ? 0
+        : Math.max(
+            0,
+            Math.min(focusIdx - Math.floor(LYRIC_VISIBLE / 2), Math.max(0, syncedLines.length - LYRIC_VISIBLE))
+          );
+    const safeGlowIntensity = Math.max(0.2, Math.min(2, Number.isFinite(lyricsGlowIntensity) ? lyricsGlowIntensity : 1));
+    const lyricGlowHex = normalizeGlowColor(lyricsGlowColor || "#FFFFFF");
+    const activeGlowShadow = lyricsGlow
+      ? `0 0 ${Math.round(10 * safeGlowIntensity)}px ${lyricGlowHex}dd, 0 0 ${Math.round(24 * safeGlowIntensity)}px ${lyricGlowHex}88`
+      : undefined;
+    const nearGlowShadow = lyricsGlow
+      ? `0 0 ${Math.round(6 * safeGlowIntensity)}px ${lyricGlowHex}44`
+      : undefined;
+    const reelTransitionClass =
+      lyricsAnimation === "none"
+        ? ""
+        : "will-change-transform transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]";
     const uniqueBase = new Set<string>();
     const keyedLines = syncedLines.map((line, i) => {
       let key = `${i}-${line.time}`;
@@ -1982,8 +2097,41 @@ export function MusicPlayerDock({
       ? "relative flex w-full flex-col"
       : `relative isolate overflow-hidden rounded-[20px] transition-all flex flex-col ${surfaceClass}`;
     const lyricsPadClass = isBare
-      ? `px-6 pt-5 ${showLyricsBar ? "pb-2" : "pb-5"} text-left`
+      ? `px-6 pt-5 ${showLyricsBar || lyricsTopProgress ? "pb-2" : "pb-5"} text-left`
       : "px-4 pt-3 pb-2.5 text-left";
+    const lyricsProgressColor = isHexColor(lyricsTopProgressColor)
+      ? lyricsTopProgressColor.trim()
+      : barColor;
+    const lyricsPlaybackBar = (
+      <div className="flex items-center gap-2.5 text-[10.5px] font-mono tabular-nums text-zinc-400">
+        {!hideLyricsTime && <span className="shrink-0">{formatTime(clipElapsed)}</span>}
+        <div
+          role="progressbar"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={Math.round(progressRatio * 100)}
+          onClick={(e) => {
+            const rect = e.currentTarget.getBoundingClientRect();
+            seekTo((e.clientX - rect.left) / rect.width);
+          }}
+          className="group relative h-[4px] flex-1 rounded-full bg-white/[0.14] cursor-pointer"
+        >
+          <div
+            className="relative h-full rounded-full transition-[width] duration-150"
+            style={{
+              width: `${Math.round(progressRatio * 100)}%`,
+              backgroundColor: lyricsProgressColor,
+            }}
+          >
+            <span
+              className="absolute right-0 top-1/2 -translate-y-1/2 translate-x-1/2 h-2.5 w-2.5 rounded-full shadow-sm opacity-0 group-hover:opacity-100 transition-opacity"
+              style={{ backgroundColor: lyricsProgressColor }}
+            />
+          </div>
+        </div>
+        {!hideLyricsTime && <span className="shrink-0">{formatTime(clipDuration)}</span>}
+      </div>
+    );
 
     return (
       <div
@@ -1995,44 +2143,20 @@ export function MusicPlayerDock({
         {audioEl}
         <div style={{ ...(isBare ? undefined : surfaceStyle), minHeight: lyricsContainerHeight }} className={boxClass}>
           {!isBare && renderCoverBackdrop()}
-          {/* Upper Lyrics Box — sleek 3-line synced stage */}
-          <div className={`${lyricsPadClass} ${isBare && lyricsTopProgress ? "relative" : ""} ${lyricsContainerHeight !== undefined ? "flex-1" : ""}`}>
-            {isBare && lyricsTopProgress && (
-              <div
-                role="progressbar"
-                aria-valuemin={0}
-                aria-valuemax={100}
-                aria-valuenow={Math.round(progressRatio * 100)}
-                onClick={(e) => {
-                  const rect = e.currentTarget.getBoundingClientRect();
-                  seekTo((e.clientX - rect.left) / rect.width);
-                }}
-                className="absolute inset-x-0 top-[17px] h-[3px] bg-white/[0.12] cursor-pointer overflow-hidden"
-              >
-                <div
-                  className="h-full transition-all"
-                  style={{
-                    width: `${Math.round(progressRatio * 100)}%`,
-                    backgroundColor: isHexColor(lyricsTopProgressColor)
-                      ? lyricsTopProgressColor.trim()
-                      : "#FFFFFF",
-                  }}
-                />
-              </div>
-            )}
+          {/* Upper Lyrics Box — sleek synced stage */}
+          <div className={`${lyricsPadClass} ${lyricsContainerHeight !== undefined ? "flex-1" : ""}`}>
             {lyricsAvailable ? (
               <div
                 className={`relative overflow-hidden ${isBare ? "" : "dl-lyrics-mask"}`}
                 style={{ height: `${LYRIC_LINE_H * LYRIC_VISIBLE}px`, ...lyricsLineFontStyle }}
               >
                 <div
-                  className="will-change-transform transition-transform duration-200 ease-out"
+                  className={reelTransitionClass}
                   style={{ transform: `translateY(-${windowOffset * LYRIC_LINE_H}px)` }}
                 >
                   {keyedLines.map((line, i) => {
                     const isCurrent = i === effectiveActiveIdx;
-                    const distance =
-                      effectiveActiveIdx < 0 ? i + 1 : Math.abs(i - effectiveActiveIdx);
+                    const distance = Math.abs(i - effectiveActiveIdx);
                     const lineClass = isBare
                       ? isCurrent
                         ? "text-[22px] font-bold text-white tracking-[-0.02em]"
@@ -2044,13 +2168,52 @@ export function MusicPlayerDock({
                         : distance === 1
                           ? "text-[11.5px] font-medium text-zinc-400"
                           : "text-[11px] text-zinc-600";
+                    const blurFilter =
+                      lyricsAnimation === "blur" && !isCurrent
+                        ? `blur(${distance === 1 ? 1.1 : 2.2}px)`
+                        : undefined;
+                    const scaleTransform =
+                      lyricsAnimation === "smooth" && isCurrent
+                        ? "scale(1.015)"
+                        : undefined;
+                    const animClass =
+                      lyricsAnimation === "none"
+                        ? ""
+                        : lyricsAnimation === "slide" && isCurrent
+                          ? "dl-lyric-anim-slide"
+                          : "transition-all duration-300 ease-out";
+                    const textAnimClass =
+                      lyricsAnimation === "karaoke" && isCurrent
+                        ? "dl-lyric-anim-karaoke"
+                        : "";
+                    const lineStyle: React.CSSProperties = {
+                      height: `${LYRIC_LINE_H}px`,
+                      lineHeight: `${LYRIC_LINE_H}px`,
+                      transformOrigin: "left center",
+                      ...(scaleTransform ? { transform: scaleTransform } : {}),
+                      ...(blurFilter ? { filter: blurFilter } : {}),
+                      ...(isCurrent && activeGlowShadow
+                        ? { textShadow: activeGlowShadow }
+                        : distance === 1 && nearGlowShadow
+                          ? { textShadow: nearGlowShadow }
+                          : {}),
+                    };
                     return (
                       <div
-                        key={line.key}
-                        className={`flex items-center truncate transition-all duration-150 ${lineClass}`}
-                        style={{ height: `${LYRIC_LINE_H}px`, lineHeight: `${LYRIC_LINE_H}px` }}
+                        key={isCurrent && (lyricsAnimation === "slide" || lyricsAnimation === "karaoke") ? `${line.key}-act-${effectiveActiveIdx}` : line.key}
+                        className={`flex items-center truncate ${animClass} ${lineClass}`}
+                        style={lineStyle}
                       >
-                        <span className="truncate">{line.text || "♪"}</span>
+                        <span
+                          className={`truncate ${textAnimClass}`}
+                          style={
+                            lyricsAnimation === "karaoke" && isCurrent && lyricsGlow
+                              ? { filter: `drop-shadow(0 0 ${Math.round(8 * safeGlowIntensity)}px ${lyricGlowHex}bb)` }
+                              : undefined
+                          }
+                        >
+                          {line.text || "♪"}
+                        </span>
                       </div>
                     );
                   })}
@@ -2082,116 +2245,133 @@ export function MusicPlayerDock({
             )}
           </div>
 
-          {/* Progress Line Divider */}
-          {showScrubber && showBareBar && (
-            <div
-              onClick={(e) => {
-                const rect = e.currentTarget.getBoundingClientRect();
-                seekTo((e.clientX - rect.left) / rect.width);
-              }}
-              className={`h-[2px] w-full ${isBare ? "bg-white/[0.14]" : "bg-white/[0.09]"} cursor-pointer`}
-            >
+          {/* Divider between lyrics stage and bottom player bar */}
+          {isBare ? (
+            showLyricsBar ? (
+              <div className="h-px w-full bg-white/[0.08]" />
+            ) : null
+          ) : (
+            showScrubber && showBareBar && (
               <div
-                className="h-full transition-all"
-                style={{
-                  width: `${Math.round(progressRatio * 100)}%`,
-                  backgroundColor: barColor,
+                onClick={(e) => {
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  seekTo((e.clientX - rect.left) / rect.width);
                 }}
-              />
-            </div>
+                className="h-[2px] w-full bg-white/[0.09] cursor-pointer"
+              >
+                <div
+                  className="h-full transition-all"
+                  style={{
+                    width: `${Math.round(progressRatio * 100)}%`,
+                    backgroundColor: barColor,
+                  }}
+                />
+              </div>
+            )
           )}
 
           {isBare ? (
             showLyricsBar ? (
               <>
-                {/* Embedded bottom bar — cover, title + artist, time and transport */}
+                {/* Embedded bottom bar — cover, title + artist, transport, and optional playback bar */}
                 <div
-                  className="px-6 flex items-center justify-between gap-3"
+                  className={
+                    lyricsTopProgress
+                      ? "px-6 py-3 flex flex-col justify-center gap-2.5"
+                      : "px-6 flex items-center justify-between gap-3"
+                  }
                   style={{
                     ...lyricsBarSurfaceStyle,
-                    height: `${safeLyricsBarHeight}px`,
+                    ...(lyricsTopProgress
+                      ? { minHeight: `${safeLyricsBarHeight}px` }
+                      : { height: `${safeLyricsBarHeight}px` }),
                     boxSizing: "border-box",
                   }}
                 >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    {!hideLyricsCover &&
-                      renderCoverThumb("", "", {
-                        width: lyricsCoverPx,
-                        height: lyricsCoverPx,
-                        borderRadius: Math.max(6, Math.round(lyricsCoverPx * 0.25)),
-                      })}
-                    {!hideLyricsInfo && (
-                      <div className="min-w-0 flex items-baseline gap-1.5">
-                        <span
-                          className="min-w-0 truncate font-semibold text-white"
-                          style={{ ...lyricsTitleFontStyle, fontSize: `${lyricsTitlePx}px` }}
-                        >
-                          {displayTitle}
+                  <div className={lyricsTopProgress ? "flex items-center justify-between gap-3 w-full" : "contents"}>
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      {!hideLyricsCover &&
+                        renderCoverThumb("", "", {
+                          width: lyricsCoverPx,
+                          height: lyricsCoverPx,
+                          borderRadius: Math.max(6, Math.round(lyricsCoverPx * 0.25)),
+                        })}
+                      {!hideLyricsInfo && (
+                        <div className="min-w-0 flex items-baseline gap-1.5">
+                          <span
+                            className="min-w-0 truncate font-semibold text-white"
+                            style={{ ...lyricsTitleFontStyle, fontSize: `${lyricsTitlePx}px` }}
+                          >
+                            {displayTitle}
+                          </span>
+                          <span
+                            className="min-w-0 truncate text-zinc-400"
+                            style={{ ...lyricsArtistFontStyle, fontSize: `${lyricsArtistPx}px` }}
+                          >
+                            {displayArtist}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {!hideLyricsTime && !lyricsTopProgress && (
+                        <span className="mr-0.5 text-[11px] font-mono tabular-nums text-zinc-400">
+                          {formatTime(clipElapsed)}
                         </span>
-                        <span
-                          className="min-w-0 truncate text-zinc-400"
-                          style={{ ...lyricsArtistFontStyle, fontSize: `${lyricsArtistPx}px` }}
+                      )}
+                      {bareNavVisible && (
+                        <button
+                          type="button"
+                          onClick={handlePrev}
+                          className="p-1 text-zinc-300 hover:text-white transition cursor-pointer"
+                          title="Previous"
                         >
-                          {displayArtist}
-                        </span>
-                      </div>
-                    )}
+                          <SkipBack style={{ width: lyricsNavIconPx, height: lyricsNavIconPx }} />
+                        </button>
+                      )}
+                      {!hideLyricsPlay && (
+                        <button
+                          type="button"
+                          onClick={togglePlay}
+                          className="rounded-full flex items-center justify-center hover:scale-105 active:scale-95 transition cursor-pointer"
+                          style={{
+                            width: lyricsPlayPx,
+                            height: lyricsPlayPx,
+                            backgroundColor: "#ffffff",
+                            color: "#000000",
+                          }}
+                          title={playing ? "Pause" : "Play"}
+                        >
+                          {playing ? (
+                            <Pause
+                              className="fill-current"
+                              style={{ width: lyricsPlayIconPx, height: lyricsPlayIconPx }}
+                            />
+                          ) : (
+                            <Play
+                              className="fill-current ml-0.5"
+                              style={{ width: lyricsPlayIconPx, height: lyricsPlayIconPx }}
+                            />
+                          )}
+                        </button>
+                      )}
+                      {bareNavVisible && (
+                        <button
+                          type="button"
+                          onClick={handleNext}
+                          className="p-1 text-zinc-300 hover:text-white transition cursor-pointer"
+                          title="Next"
+                        >
+                          <SkipForward style={{ width: lyricsNavIconPx, height: lyricsNavIconPx }} />
+                        </button>
+                      )}
+                    </div>
                   </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    {!hideLyricsTime && (
-                      <span className="mr-0.5 text-[11px] font-mono tabular-nums text-zinc-400">
-                        {formatTime(clipElapsed)}
-                      </span>
-                    )}
-                    {bareNavVisible && (
-                      <button
-                        type="button"
-                        onClick={handlePrev}
-                        className="p-1 text-zinc-300 hover:text-white transition cursor-pointer"
-                        title="Previous"
-                      >
-                        <SkipBack style={{ width: lyricsNavIconPx, height: lyricsNavIconPx }} />
-                      </button>
-                    )}
-                    {!hideLyricsPlay && (
-                      <button
-                        type="button"
-                        onClick={togglePlay}
-                        className="rounded-full flex items-center justify-center hover:scale-105 active:scale-95 transition cursor-pointer"
-                        style={{
-                          width: lyricsPlayPx,
-                          height: lyricsPlayPx,
-                          backgroundColor: "#ffffff",
-                          color: "#000000",
-                        }}
-                        title={playing ? "Pause" : "Play"}
-                      >
-                        {playing ? (
-                          <Pause
-                            className="fill-current"
-                            style={{ width: lyricsPlayIconPx, height: lyricsPlayIconPx }}
-                          />
-                        ) : (
-                          <Play
-                            className="fill-current ml-0.5"
-                            style={{ width: lyricsPlayIconPx, height: lyricsPlayIconPx }}
-                          />
-                        )}
-                      </button>
-                    )}
-                    {bareNavVisible && (
-                      <button
-                        type="button"
-                        onClick={handleNext}
-                        className="p-1 text-zinc-300 hover:text-white transition cursor-pointer"
-                        title="Next"
-                      >
-                        <SkipForward style={{ width: lyricsNavIconPx, height: lyricsNavIconPx }} />
-                      </button>
-                    )}
-                  </div>
+                  {lyricsTopProgress && lyricsPlaybackBar}
                 </div>
               </>
+            ) : lyricsTopProgress ? (
+              <div className="px-6 pb-4 pt-1">{lyricsPlaybackBar}</div>
             ) : null
           ) : (
             /* Bottom Compact Bar */

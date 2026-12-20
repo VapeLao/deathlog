@@ -193,13 +193,14 @@ export function StudioColorPicker({
         ref={triggerRef}
         type="button"
         title={title}
+        aria-label={title}
         onClick={() => setOpen((o) => !o)}
-        className={`rounded-xl border flex items-center transition cursor-pointer hover:brightness-105 ${
+        className={`rounded-lg border flex items-center justify-center transition cursor-pointer hover:brightness-105 ${
           compact
-            ? "w-9 h-9 justify-center p-0 shrink-0"
+            ? "w-8 h-8 p-0 shrink-0"
             : fullWidth
-              ? "w-full h-9 px-2.5 justify-between gap-2"
-              : "h-9 px-2.5 gap-2 shrink-0"
+              ? "w-full h-8 p-0"
+              : "w-10 h-7 p-0 shrink-0"
         } ${open ? "ring-2 ring-white/70 ring-offset-2 ring-offset-[#0b0b0e]" : ""} ${className}`}
         style={{
           backgroundColor: safeHex,
@@ -209,13 +210,7 @@ export function StudioColorPicker({
             ? "inset 0 1px 0 rgba(255,255,255,0.35)"
             : "inset 0 1px 0 rgba(255,255,255,0.18)",
         }}
-      >
-        {!compact && (
-          <span className="font-mono text-[11px] font-medium tracking-wide uppercase truncate">
-            {safeHex}
-          </span>
-        )}
-      </button>
+      />
 
       {open &&
         coords &&

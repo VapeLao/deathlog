@@ -906,22 +906,24 @@ export function MemberLinksPanel({
                   </button>
 
                   {/* Platform icon */}
-                  <div className="w-10 h-10 rounded-full border border-white/[0.08] bg-white/[0.04] flex items-center justify-center shrink-0 overflow-hidden">
-                    {s.iconUrl ? (
-                      <img src={s.iconUrl} alt="" className="w-full h-full object-cover" />
-                    ) : (
-                      <span
-                        className="flex items-center justify-center"
-                        style={iconRender.colored ? undefined : { color: iconRender.color }}
-                      >
-                        <SocialPlatformIcon
-                          platform={s.platform}
-                          colored={iconRender.colored}
-                          className="w-[18px] h-[18px]"
-                        />
-                      </span>
-                    )}
-                  </div>
+                  {s.iconUrl ? (
+                    <img
+                      src={s.iconUrl}
+                      alt=""
+                      className="w-7 h-7 rounded-lg object-cover shrink-0"
+                    />
+                  ) : (
+                    <span
+                      className="flex items-center justify-center shrink-0"
+                      style={iconRender.colored ? undefined : { color: iconRender.color }}
+                    >
+                      <SocialPlatformIcon
+                        platform={s.platform}
+                        colored={iconRender.colored}
+                        className="w-5 h-5"
+                      />
+                    </span>
+                  )}
 
                   {/* Label + URL */}
                   <div className="min-w-0 flex-1">
@@ -1641,27 +1643,29 @@ export function MemberLinksPanel({
 
                   {/* Live preview row */}
                   <div className="dl-studio-subcard rounded-2xl p-3.5 flex items-center gap-3">
-                    <div className="relative shrink-0">
-                      <div className="w-11 h-11 rounded-full bg-white/[0.06] border border-white/[0.1] flex items-center justify-center overflow-hidden">
-                        {detected.id === "custom" && pasteIconUrl ? (
-                          <img src={pasteIconUrl} alt="" className="w-full h-full object-cover" />
-                        ) : detected.id === "custom" ? (
-                          <Globe className="w-5 h-5 text-zinc-200" />
-                        ) : (
-                          <SocialPlatformIcon
-                            platform={detected.id}
-                            colored
-                            className="w-5 h-5"
-                          />
-                        )}
-                      </div>
+                    <div className="relative flex items-center justify-center shrink-0">
+                      {detected.id === "custom" && pasteIconUrl ? (
+                        <img
+                          src={pasteIconUrl}
+                          alt=""
+                          className="w-8 h-8 rounded-lg object-cover"
+                        />
+                      ) : detected.id === "custom" ? (
+                        <Globe className="w-5 h-5 text-zinc-200" />
+                      ) : (
+                        <SocialPlatformIcon
+                          platform={detected.id}
+                          colored
+                          className="w-5 h-5"
+                        />
+                      )}
                       {detected.id === "custom" && (
                         <button
                           type="button"
                           onClick={() => setShowCustomIconPicker((v) => !v)}
                           title="Upload custom icon (PNG/GIF/URL)"
                           aria-label="Toggle custom icon options"
-                          className="absolute -bottom-1 -right-1 w-5 h-5 rounded-full bg-white hover:bg-zinc-200 text-black flex items-center justify-center shadow-md cursor-pointer"
+                          className="ml-2 w-5 h-5 rounded-full bg-white hover:bg-zinc-200 text-black flex items-center justify-center shadow-md cursor-pointer"
                         >
                           <Pencil className="w-2.5 h-2.5 text-black" />
                         </button>

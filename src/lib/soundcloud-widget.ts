@@ -18,6 +18,7 @@ export interface SCWidgetInstance {
   getDuration: (cb: (milliseconds: number) => void) => void;
   getPosition: (cb: (milliseconds: number) => void) => void;
   isPaused: (cb: (paused: boolean) => void) => void;
+  load: (url: string, options?: Record<string, unknown>) => void;
 }
 
 export const SC_WIDGET_EVENTS = {
@@ -181,6 +182,23 @@ function createSCWidget(iframe: HTMLIFrameElement): SCWidgetInstance {
       addCb("isPaused", (v) => cb(Boolean(v)));
       postToIframe(iframe, "isPaused", null);
     },
+    load(url, options = {}) {
+      postToIframe(iframe, "load", {
+        url: normalizeSoundCloudUrl(url),
+        hide_related: true,
+        show_artwork: false,
+        show_comments: false,
+        show_user: false,
+        show_reposts: false,
+        show_teaser: false,
+        buying: false,
+        sharing: false,
+        download: false,
+        visual: false,
+        single_active: false,
+        ...options,
+      });
+    },
   };
 
   entry.instance = instance;
@@ -202,11 +220,11 @@ export function loadSoundCloudWidgetApi(): Promise<SCWidgetNamespace | null> {
   return Promise.resolve(localWidgetNamespace);
 }
 
-export function buildSoundCloudIframeSrc(rawUrl: string): string {
+export function buildSoundCloudIframeSrc(rawUrl: string, autoPlay = false): string {
   const clean = normalizeSoundCloudUrl(rawUrl);
   return `https://w.soundcloud.com/player/?url=${encodeURIComponent(
     clean
-  )}&auto_play=false&hide_related=true&show_comments=false&show_user=false&show_reposts=false&show_teaser=false&visual=false`;
+  )}&auto_play=${autoPlay ? "true" : "false"}&hide_related=true&show_artwork=false&show_comments=false&show_user=false&show_reposts=false&show_teaser=false&buying=false&sharing=false&download=false&visual=false&single_active=false`;
 }
 
 export function normalizeSoundCloudUrl(rawUrl: string): string {

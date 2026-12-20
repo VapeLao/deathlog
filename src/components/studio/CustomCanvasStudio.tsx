@@ -2494,8 +2494,152 @@ export function CustomCanvasStudio({
     setPresetSelection("card");
     setPresetInspectorOpen(true);
   };
+  const disableWidgetInProfile = (profile: ProfileConfig, rawId: string): ProfileConfig => {
+    const id = rawId.startsWith("widget:") ? rawId.slice(7) : rawId;
+    const keysToPrune = new Set<string>([`widget:${id}`]);
+    if (id === "minecraft") keysToPrune.add("widget:mc_character");
+    if (id === "roblox") keysToPrune.add("widget:roblox_character");
+
+    const pruneGeometryMap = (
+      byDesign?: Record<string, Record<string, PresetGeometry>>
+    ): Record<string, Record<string, PresetGeometry>> | undefined => {
+      if (!byDesign) return byDesign;
+      const nextByDesign: Record<string, Record<string, PresetGeometry>> = {};
+      for (const [designKey, entries] of Object.entries(byDesign)) {
+        const nextEntries: Record<string, PresetGeometry> = {};
+        for (const [entryKey, geom] of Object.entries(entries)) {
+          if (!keysToPrune.has(entryKey)) nextEntries[entryKey] = geom;
+        }
+        nextByDesign[designKey] = nextEntries;
+      }
+      return nextByDesign;
+    };
+
+    const nextCanvas = profile.customCanvas
+      ? (() => {
+          const nextLayouts = profile.customCanvas.widgetLayouts
+            ? { ...profile.customCanvas.widgetLayouts }
+            : undefined;
+          if (nextLayouts) {
+            delete nextLayouts[id];
+            if (id === "minecraft") delete nextLayouts.mc_character;
+            if (id === "roblox") delete nextLayouts.roblox_character;
+          }
+          const nextTransforms = profile.customCanvas.containerTransforms
+            ? { ...profile.customCanvas.containerTransforms }
+            : undefined;
+          if (nextTransforms) {
+            for (const key of keysToPrune) delete nextTransforms[key];
+          }
+          return {
+            ...profile.customCanvas,
+            presetOffsets: pruneGeometryMap(profile.customCanvas.presetOffsets),
+            presetMobileOffsets: pruneGeometryMap(profile.customCanvas.presetMobileOffsets),
+            widgetLayouts: nextLayouts,
+            containerTransforms: nextTransforms,
+          };
+        })()
+      : profile.customCanvas;
+
+    const nextOrder =
+      id === "mc_character" || id === "roblox_character"
+        ? profile.widgets?.order
+        : Array.isArray(profile.widgets?.order)
+          ? profile.widgets.order.filter((x) => x !== id)
+          : profile.widgets?.order;
+
+    if (id === "clock") {
+      return {
+        ...profile,
+        profile: { ...profile.profile, showClock: false },
+        widgets: { ...profile.widgets, order: nextOrder },
+        customCanvas: nextCanvas,
+      };
+    }
+    if (id === "discord_presence") {
+      return {
+        ...profile,
+        discord: { ...profile.discord, enabled: false, showCard: false },
+        widgets: { ...profile.widgets, order: nextOrder },
+        customCanvas: nextCanvas,
+      };
+    }
+    if (id === "spotify") {
+      return {
+        ...profile,
+        discord: { ...profile.discord, showSpotify: false },
+        widgets: { ...profile.widgets, order: nextOrder },
+        customCanvas: nextCanvas,
+      };
+    }
+    if (id === "discord_server") {
+      return {
+        ...profile,
+        widgets: { ...profile.widgets, discordServerEnabled: false, order: nextOrder },
+        customCanvas: nextCanvas,
+      };
+    }
+    if (id === "quote" || id === "countdown") {
+      return {
+        ...profile,
+        widgets: {
+          ...profile.widgets,
+          order: nextOrder,
+          [id]: { ...profile.widgets[id], enabled: false },
+        },
+        customCanvas: nextCanvas,
+      };
+    }
+    if (id === "visualizer" || id === "milestone") {
+      const widget = profile.widgets[id];
+      return {
+        ...profile,
+        widgets: {
+          ...profile.widgets,
+          order: nextOrder,
+          ...(widget ? { [id]: { ...widget, enabled: false } } : {}),
+        },
+        customCanvas: nextCanvas,
+      };
+    }
+    const platform = id === "mc_character" ? "minecraft" : id === "roblox_character" ? "roblox" : id;
+    const cards = profile.widgets.platformCards;
+    const card = cards?.[platform as keyof typeof cards];
+    if (!card) return { ...profile, customCanvas: nextCanvas };
+    return {
+      ...profile,
+      widgets: {
+        ...profile.widgets,
+        order: nextOrder,
+        platformCards: {
+          ...cards,
+          [platform]:
+            id === "mc_character" || id === "roblox_character"
+              ? { ...card, showCharacter: false }
+              : { ...card, enabled: false },
+        },
+      },
+      customCanvas: nextCanvas,
+    };
+  };
+
   const hidePresetElement = (id: string) => {
     if (id === "card" || id === "avatar" || id === "name") return;
+    if (id.startsWith("widget:")) {
+      patch((profile) => disableWidgetInProfile(profile, id.slice(7)), false);
+      setPresetSelection(null);
+      setPresetInspectorOpen(false);
+      return;
+    }
+    if (id === "music") {
+      patch((profile) => ({
+        ...profile,
+        music: { ...profile.music, showPlayer: false },
+      }), false);
+      setPresetSelection(null);
+      setPresetInspectorOpen(false);
+      return;
+    }
     const element = Array.from(presetStageRef.current?.querySelectorAll<HTMLElement>("[data-preset-container]") ?? [])
       .find((entry) => entry.dataset.presetContainer === id);
     const geometry = presetOffsetFor(id);
@@ -2520,10 +2664,11 @@ export function CustomCanvasStudio({
   const getPresetResizeAxes = (id: string) => {
     const style = config.music.playerStyle;
     const lyrics = config.appearance.layout === "lyrics-card" || style === "lyrics";
+    const isCharacter = id.endsWith("_character");
     return {
-      width: !id.endsWith("_character") && (id !== "music" || lyrics || !["invisible", "controls-only", "volume-only"].includes(style)),
-      height: id === "card" || (id === "music" && lyrics),
-      proportional: id.startsWith("widget:") && !id.endsWith("_character"),
+      width: isCharacter || (id !== "music" || lyrics || !["invisible", "controls-only", "volume-only"].includes(style)),
+      height: isCharacter || id === "card" || (id === "music" && lyrics),
+      proportional: isCharacter || id.startsWith("widget:"),
     };
   };
 
@@ -2531,15 +2676,35 @@ export function CustomCanvasStudio({
 
   const nudgePresetSelection = (dx: number, dy: number) => {
     if (!presetSelectedIds.length) return;
-    const selected = Array.from(presetStageRef.current?.querySelectorAll<HTMLElement>("[data-preset-container]") ?? [])
-      .filter((element) => presetSelectedIds.includes(element.dataset.presetContainer!));
-    const changes = Object.fromEntries(selected.filter((element) =>
+    const allElements = Array.from(
+      presetStageRef.current?.querySelectorAll<HTMLElement>("[data-preset-container]") ?? []
+    );
+    const selected = allElements.filter((element) =>
+      presetSelectedIds.includes(element.dataset.presetContainer!)
+    );
+    const moving = selected.filter((element) =>
       !selected.some((other) => other !== element && other.contains(element))
-    ).map((element) => {
-      const id = element.dataset.presetContainer!;
-      const position = presetOffsetFor(id);
-      return [id, { ...position, x: presetCoordinate(position.x + dx), y: presetCoordinate(position.y + dy) }];
-    }));
+    );
+    const cardEl = moving.find((el) => el.dataset.presetContainer === "card");
+    if (cardEl) {
+      const cardRect = cardEl.getBoundingClientRect();
+      for (const other of allElements) {
+        if (other === cardEl || cardEl.contains(other) || moving.includes(other)) continue;
+        const r = other.getBoundingClientRect();
+        const cx = r.left + r.width / 2;
+        const cy = r.top + r.height / 2;
+        if (cx >= cardRect.left && cx <= cardRect.right && cy >= cardRect.top && cy <= cardRect.bottom) {
+          moving.push(other);
+        }
+      }
+    }
+    const changes = Object.fromEntries(
+      moving.map((element) => {
+        const id = element.dataset.presetContainer!;
+        const position = presetOffsetFor(id);
+        return [id, { ...position, x: presetCoordinate(position.x + dx), y: presetCoordinate(position.y + dy) }];
+      })
+    );
     if (!Object.keys(changes).length) return;
     patch((profile) => withPresetGeometry(profile, changes));
   };
@@ -2592,7 +2757,7 @@ export function CustomCanvasStudio({
     event.preventDefault();
     const extend = !edge && (event.ctrlKey || event.metaKey || (deviceView === "mobile" && presetMultiSelect));
     const alreadySelected = presetSelectedIds.includes(id);
-    const coveringSelection = !extend && !edge && elements.some((entry) =>
+    const coveringSelection = !extend && !edge && presetSelectedIds.length > 1 && elements.some((entry) =>
       presetSelectedIds.includes(entry.dataset.presetContainer!) && entry.contains(element)
     );
     const ids = alreadySelected || coveringSelection ? presetSelectedIds : extend ? [...presetSelectedIds, id] : [id];
@@ -2603,6 +2768,24 @@ export function CustomCanvasStudio({
       // A selected child inherits its selected parent's movement.
       return edge || !elements.some((parent) => parent !== entry && ids.includes(parent.dataset.presetContainer!) && parent.contains(entry));
     });
+    // Any external container (e.g. widget or music player) placed inside the main card
+    // rides along automatically when the card itself is moved.
+    if (!edge) {
+      const cardEl = moving.find((entry) => entry.dataset.presetContainer === "card");
+      if (cardEl) {
+        const cardRect = cardEl.getBoundingClientRect();
+        for (const other of elements) {
+          if (other === cardEl || cardEl.contains(other) || moving.includes(other)) continue;
+          const r = other.getBoundingClientRect();
+          if (r.width === 0 && r.height === 0) continue;
+          const cx = r.left + r.width / 2;
+          const cy = r.top + r.height / 2;
+          if (cx >= cardRect.left && cx <= cardRect.right && cy >= cardRect.top && cy <= cardRect.bottom) {
+            moving.push(other);
+          }
+        }
+      }
+    }
     const entries = moving.map((entry) => {
       const key = entry.dataset.presetContainer!;
       const rect = entry.getBoundingClientRect();
@@ -2660,12 +2843,29 @@ export function CustomCanvasStudio({
             x: presetCoordinate(before.x + Math.round(deltaX / gridX) * gridX),
             y: presetCoordinate(before.y + Math.round(deltaY / gridY) * gridY),
           };
+        } else if (key.endsWith("_character")) {
+          const isMcChar = key === "widget:mc_character";
+          const ratio = isMcChar ? 0.68 : 0.85;
+          const baseH = originalHeight > 0 ? originalHeight : isMcChar ? 190 : 200;
+          const rawNextH = horizontal
+            ? (width + (edge === "left" ? -deltaX : deltaX)) / ratio
+            : baseH + (edge === "top" ? -deltaY : deltaY);
+          const nextH = clamp(Math.round(rawNextH), 80, 420);
+          const nextW = Math.round(nextH * ratio);
+          changes[key] = {
+            ...before,
+            height: nextH,
+            width: undefined,
+            footprint: undefined,
+            x: horizontal && edge === "left" ? presetCoordinate(before.x + (width - nextW)) : before.x,
+            y: !horizontal && edge === "top" ? presetCoordinate(before.y + (baseH - nextH) / 2) : before.y,
+          };
         } else if (horizontal && axes.width) {
           const maxWidth = key === "avatar" ? Math.max(width, 220) : Math.min(960, Math.floor(stageRect.width / scaleX));
           const nextWidth = clamp(Math.round(width + (edge === "left" ? -deltaX : deltaX)), key === "card" ? 220 : 36, Math.max(220, maxWidth));
           changes[key] = {
             ...before,
-            footprint,
+            footprint: key === "card" ? undefined : footprint,
             width: nextWidth,
             x: presetCoordinate(before.x + (edge === "left" ? width - nextWidth : 0)),
           };
@@ -2678,7 +2878,7 @@ export function CustomCanvasStudio({
           };
         } else if (!horizontal && axes.height) {
           const height = clamp(Math.round(originalHeight + (edge === "top" ? -deltaY : deltaY)), key === "card" ? 120 : 72, 900);
-          changes[key] = { ...before, footprint, height, y: presetCoordinate(before.y + (edge === "top" ? originalHeight - height : 0)) };
+          changes[key] = { ...before, footprint: key === "card" ? undefined : footprint, height, y: presetCoordinate(before.y + (edge === "top" ? originalHeight - height : 0)) };
         }
       }
       setPresetDraft(changes);
@@ -2702,7 +2902,37 @@ export function CustomCanvasStudio({
       setBackgroundSelected(false);
       if (changes) {
         const committed = changes;
-        if (Object.keys(committed).length) patch((profile) => withPresetGeometry(profile, committed), false);
+        if (Object.keys(committed).length) {
+          patch((profile) => {
+            const sanitized: Record<string, PresetGeometry> = {};
+            let nextProfile = profile;
+            for (const [k, geom] of Object.entries(committed)) {
+              if ((k === "widget:mc_character" || k === "widget:roblox_character") && typeof geom.height === "number") {
+                const pKey = k === "widget:mc_character" ? "minecraft" : "roblox";
+                const existingCard = nextProfile.widgets?.platformCards?.[pKey];
+                if (existingCard) {
+                  nextProfile = {
+                    ...nextProfile,
+                    widgets: {
+                      ...nextProfile.widgets,
+                      platformCards: {
+                        ...nextProfile.widgets.platformCards,
+                        [pKey]: {
+                          ...existingCard,
+                          characterSize: clamp(Math.round(geom.height), 80, 420),
+                        },
+                      },
+                    },
+                  };
+                }
+                sanitized[k] = { ...geom, height: undefined, width: undefined, footprint: undefined };
+              } else {
+                sanitized[k] = geom;
+              }
+            }
+            return withPresetGeometry(nextProfile, sanitized);
+          }, false);
+        }
         setPresetSelectedIds(ids);
         setPresetInspectorOpen(true);
       } else if (!edge) {
@@ -2726,11 +2956,53 @@ export function CustomCanvasStudio({
     if (!editing || event.button !== 0 || !(event.target instanceof Element)) return;
     if (event.target.closest("[data-preset-ui], input, textarea, select, [role='slider'], [contenteditable='true']")) return;
     const linkId = event.target.closest<HTMLElement>("[data-preset-link]")?.dataset.presetLink;
-    const id = linkId || event.target.closest<HTMLElement>("[data-preset-container]")?.dataset.presetContainer;
-    if (id) {
-      startPresetGesture(event, id);
+    const directId = linkId || event.target.closest<HTMLElement>("[data-preset-container]")?.dataset.presetContainer;
+
+    // Small elements (views, badges, share, single links) can be hard to hit by exact pixel
+    // or can sit next to wider sibling boxes. Check nearby/overlapping non-card containers
+    // with a generous hit-pad for compact items and prefer the smallest hit target.
+    let resolvedId = directId;
+    const stage = presetStageRef.current;
+    if (stage && (!directId || directId === "card" || directId === "links")) {
+      const { clientX, clientY } = event;
+      const candidates: { id: string; area: number; direct: boolean }[] = [];
+      for (const el of stage.querySelectorAll<HTMLElement>("[data-preset-container]")) {
+        const cid = el.dataset.presetContainer;
+        if (!cid || cid === "card") continue;
+        const rect = el.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) continue;
+        const isCompact = rect.width < 110 || rect.height < 44;
+        const pad = isCompact ? 8 : 0;
+        const inDirect =
+          clientX >= rect.left && clientX <= rect.right && clientY >= rect.top && clientY <= rect.bottom;
+        const inPadded =
+          inDirect ||
+          (pad > 0 &&
+            clientX >= rect.left - pad &&
+            clientX <= rect.right + pad &&
+            clientY >= rect.top - pad &&
+            clientY <= rect.bottom + pad);
+        if (inPadded) {
+          candidates.push({ id: cid, area: rect.width * rect.height, direct: inDirect });
+        }
+      }
+      if (candidates.length > 0) {
+        candidates.sort((a, b) => {
+          if (a.direct !== b.direct) return a.direct ? -1 : 1;
+          return a.area - b.area;
+        });
+        const best = candidates[0];
+        if (!directId || directId === "card" || best.id !== directId) {
+          resolvedId = best.id;
+        }
+      }
     }
-    else startBackgroundPress(event);
+
+    if (resolvedId) {
+      startPresetGesture(event, resolvedId);
+    } else {
+      startBackgroundPress(event);
+    }
   };
 
   const preventPresetNavigation = (event: React.MouseEvent<HTMLDivElement>) => {
@@ -2799,34 +3071,7 @@ export function CustomCanvasStudio({
       }
     } else {
       const id = selection.slice(7);
-      patch((p) => {
-        if (id === "clock") return { ...p, profile: { ...p.profile, showClock: false } };
-        if (id === "discord_presence") return { ...p, discord: { ...p.discord, showCard: false } };
-        if (id === "discord_server") return { ...p, widgets: { ...p.widgets, discordServerEnabled: false } };
-        if (id === "quote" || id === "countdown") {
-          return { ...p, widgets: { ...p.widgets, [id]: { ...p.widgets[id], enabled: false } } };
-        }
-        if (id === "visualizer" || id === "milestone") {
-          const widget = p.widgets[id];
-          return widget ? { ...p, widgets: { ...p.widgets, [id]: { ...widget, enabled: false } } } : p;
-        }
-        const platform = id === "mc_character" ? "minecraft" : id === "roblox_character" ? "roblox" : id;
-        const cards = p.widgets.platformCards;
-        const card = cards?.[platform as keyof typeof cards];
-        if (!card) return p;
-        return {
-          ...p,
-          widgets: {
-            ...p.widgets,
-            platformCards: {
-              ...cards,
-              [platform]: id === "mc_character" || id === "roblox_character"
-                ? { ...card, showCharacter: false }
-                : { ...card, enabled: false },
-            },
-          },
-        };
-      }, false);
+      patch((p) => disableWidgetInProfile(p, id), false);
     }
     setSelectedIds([]);
     setGearOpen(false);
@@ -3233,6 +3478,10 @@ export function CustomCanvasStudio({
     groupMove: boolean;
     /** Widget ids that move independently (not following a selected card). */
     moveWidgetIds: string[];
+    /** Free widgets currently placed inside the main card that ride along when the card moves. */
+    attachedWidgetIds: string[];
+    /** True when the free music player sits inside the main card and rides along with it. */
+    attachedMusic: boolean;
     origWidgets: Record<string, { x: number; y: number; w: number }>;
     musicMovesWithDrag: boolean;
     itemsMoveWithDrag: boolean;
@@ -3398,11 +3647,41 @@ export function CustomCanvasStudio({
     }
 
     const origWidgets: Record<string, { x: number; y: number; w: number }> = {};
-    const widgetOrigIds = isMoveKind
-      ? activeIds.filter((id) => id.startsWith("widget:")).map((id) => id.slice(7))
-      : kind === "widget-resize" && targetId
-        ? [targetId]
-        : [];
+    const cardMoving = isMoveKind && activeIds.includes("card");
+    const widgetFollowsCard = widgetFollowsCardOnMove;
+    const selectedWidgetIds = activeIds
+      .filter((id) => id.startsWith("widget:"))
+      .map((id) => id.slice(7));
+
+    // Detect free widgets placed inside the card so they move together with the card.
+    const attachedWidgetIds: string[] = [];
+    if (cardMoving && stageRect) {
+      const cardL = cardCoords.x;
+      const cardT = cardCoords.y;
+      const cardR = cardCoords.x + canvas.cardW;
+      const cardB = cardCoords.y + canvas.cardH;
+      for (const el of stageElRef.current?.querySelectorAll<HTMLElement>("[data-custom-widget-box]") ?? []) {
+        const wid = el.dataset.customWidgetBox;
+        if (!wid || widgetFollowsCard(wid)) continue;
+        const wRect = el.getBoundingClientRect();
+        const wx = Math.round((wRect.left - stageOriginX) / dragScale);
+        const wy = Math.round((wRect.top - stageOriginY) / dragScale);
+        const ww = Math.max(48, Math.round(wRect.width / dragScale));
+        const wh = Math.max(24, Math.round(wRect.height / dragScale));
+        const cx = wx + ww / 2;
+        const cy = wy + wh / 2;
+        if (cx >= cardL && cx <= cardR && cy >= cardT && cy <= cardB) {
+          attachedWidgetIds.push(wid);
+        }
+      }
+    }
+
+    const widgetOrigIds = Array.from(
+      new Set([
+        ...(isMoveKind ? selectedWidgetIds : kind === "widget-resize" && targetId ? [targetId] : []),
+        ...attachedWidgetIds,
+      ])
+    );
     for (const wid of widgetOrigIds) {
       const existingLayout = canvas.widgetLayouts?.[wid];
       let wx = existingLayout?.anchor === "free" ? existingLayout.x : cardCoords.x;
@@ -3450,22 +3729,34 @@ export function CustomCanvasStudio({
       stageRect && musicBoxRect
         ? Math.round(musicBoxRect.width / dragScale)
         : (canvas.musicWidth ?? 300);
+    const origMusicH =
+      canvas.musicHeight ?? (musicBoxRect ? Math.round(musicBoxRect.height / dragScale) : 160);
 
-    const cardMoving = isMoveKind && activeIds.includes("card");
-    const widgetFollowsCard = widgetFollowsCardOnMove;
-    const selectedWidgetIds = activeIds
-      .filter((id) => id.startsWith("widget:"))
-      .map((id) => id.slice(7));
     const moveWidgetIds = isMoveKind
-      ? selectedWidgetIds.filter((wid) => !(cardMoving && widgetFollowsCard(wid)))
+      ? Array.from(
+          new Set([
+            ...selectedWidgetIds.filter((wid) => !(cardMoving && widgetFollowsCard(wid))),
+            ...attachedWidgetIds,
+          ])
+        )
       : [];
-    // Only the in-flow music slots travel with the card; every corner/center/free
-    // music anchor is positioned against the stage and moves independently.
+    // Only the in-flow music slots travel with the card automatically; if a free/stage
+    // music container is placed inside the card, attach it so it rides along too.
     const musicFollowsCard =
       cardMoving &&
       (canvas.musicAnchor === "above-container" || canvas.musicAnchor === "below-container");
+    const musicCenterX = origMusicX + origMusicW / 2;
+    const musicCenterY = origMusicY + origMusicH / 2;
+    const attachedMusic =
+      cardMoving &&
+      !musicFollowsCard &&
+      Boolean(musicBoxRect) &&
+      musicCenterX >= cardCoords.x &&
+      musicCenterX <= cardCoords.x + canvas.cardW &&
+      musicCenterY >= cardCoords.y &&
+      musicCenterY <= cardCoords.y + canvas.cardH;
     const musicMovesWithDrag =
-      isMoveKind && activeIds.includes("music") && !musicFollowsCard;
+      isMoveKind && (activeIds.includes("music") || attachedMusic) && !musicFollowsCard;
     // Selected free widgets/items join any group drag; when the card is part of
     // the selection its child items and anchored widgets follow it automatically.
     const itemsMoveWithDrag = isMoveKind && itemIds.length > 0 && !cardMoving;
@@ -3482,7 +3773,7 @@ export function CustomCanvasStudio({
       origMusicX,
       origMusicY,
       origMusicW,
-      origMusicH: canvas.musicHeight ?? (musicBoxRect ? Math.round(musicBoxRect.height / dragScale) : 160),
+      origMusicH,
       widgetId: kind === "widget-move" || kind === "widget-resize" ? targetId : undefined,
       origWidgetX,
       origWidgetY,
@@ -3493,6 +3784,8 @@ export function CustomCanvasStudio({
       moveIds: isMoveKind ? activeIds : [],
       groupMove,
       moveWidgetIds,
+      attachedWidgetIds,
+      attachedMusic,
       origWidgets,
       musicMovesWithDrag,
       itemsMoveWithDrag,
@@ -3729,7 +4022,14 @@ export function CustomCanvasStudio({
           for (const id of st.itemIds) {
             const orig = st.origItems[id];
             if (!orig) continue;
-            addBounds(orig.x, orig.y, -40, st.origCardW - 24, -20, st.origCardH - 20);
+            addBounds(
+              orig.x,
+              orig.y,
+              -st.origCardX,
+              CUSTOM_STAGE_W - st.origCardX - 24,
+              -st.origCardY,
+              CUSTOM_STAGE_H - st.origCardY - 20
+            );
           }
         }
         if (Number.isFinite(minDx)) gdx = clamp(gdx, minDx, maxDx);
@@ -3794,7 +4094,32 @@ export function CustomCanvasStudio({
           nextGuides.y = CUSTOM_STAGE_H / 2;
         }
         setGuides(nextGuides);
-        updateCanvas((c) => ({ ...c, cardAnchor: "free", cardX: nx, cardY: ny }));
+        const cardDeltaX = nx - st.origCardX;
+        const cardDeltaY = ny - st.origCardY;
+        updateCanvas((c) => {
+          const next: CustomCanvasConfig = { ...c, cardAnchor: "free", cardX: nx, cardY: ny };
+          if (st.attachedMusic) {
+            next.musicAnchor = "free";
+            next.musicX = Math.round(st.origMusicX + cardDeltaX);
+            next.musicY = Math.round(st.origMusicY + cardDeltaY);
+          }
+          if (st.attachedWidgetIds.length > 0) {
+            const layouts = { ...(c.widgetLayouts ?? {}) };
+            for (const wid of st.attachedWidgetIds) {
+              const orig = st.origWidgets[wid];
+              if (!orig) continue;
+              layouts[wid] = {
+                ...(layouts[wid] ?? { anchor: "free", x: orig.x, y: orig.y }),
+                anchor: "free",
+                x: Math.round(orig.x + cardDeltaX),
+                y: Math.round(orig.y + cardDeltaY),
+                w: orig.w,
+              };
+            }
+            next.widgetLayouts = layouts;
+          }
+          return next;
+        });
       } else if (st.kind === "card-resize") {
         const nw =
           (st.resizeEdge === "s" || st.resizeEdge === "n")
@@ -3881,29 +4206,53 @@ export function CustomCanvasStudio({
         }));
       } else if (st.kind === "widget-resize" && st.widgetId) {
         const wId = st.widgetId;
-        const originalWidth = st.origWidgetW ?? canvas.cardW;
-        const originalHeight = Math.max(1, startRect.height / dragScale);
-        const proportional = st.resizeEdge === "n";
-        const nw = clamp(snapValX(proportional ? originalWidth * (1 - resizeDy / originalHeight) : originalWidth + resizeDx), 96, 820);
-        if (
-          aligned?.guideX !== undefined &&
-          Math.abs((fromLeft ? startRect.right - nw * dragScale : startRect.left + nw * dragScale) - aligned.guideX) <= edgeTolerance
-        ) {
-          resizeGuideX = aligned.guideX;
-        }
-        updateCanvas((c) => ({
-          ...c,
-          widgetLayouts: {
-            ...c.widgetLayouts,
-            [wId]: {
-              anchor: "free",
-              x: (st.origWidgetX ?? cardCoords.x) + (fromLeft ? (st.origWidgetW ?? canvas.cardW) - nw : 0),
-              y: Math.round((st.origWidgetY ?? cardCoords.y + canvas.cardH + 12) + (proportional ? originalHeight * (1 - nw / originalWidth) : 0)),
-              w: nw,
-              scale: (canvas.widgetLayouts?.[wId]?.scale ?? 1) * (proportional ? nw / originalWidth : 1),
+        if (wId === "mc_character" || wId === "roblox_character") {
+          const ratio = wId === "mc_character" ? 0.68 : 0.85;
+          const originalWidth = st.origWidgetW ?? Math.round((wId === "mc_character" ? 190 : 200) * ratio);
+          const originalHeight = Math.max(1, startRect.height / dragScale);
+          const verticalEdge = st.resizeEdge === "n" || st.resizeEdge === "s";
+          const rawNextH = verticalEdge
+            ? originalHeight + (st.resizeEdge === "n" ? -resizeDy : resizeDy)
+            : (originalWidth + resizeDx) / ratio;
+          const nextH = clamp(Math.round(rawNextH), 80, 420);
+          const nextW = Math.round(nextH * ratio);
+          updateCanvas((c) => ({
+            ...c,
+            widgetLayouts: {
+              ...(c.widgetLayouts ?? {}),
+              [wId]: {
+                anchor: "free",
+                x: Math.round((st.origWidgetX ?? cardCoords.x + canvas.cardW + 14) + (fromLeft ? originalWidth - nextW : 0)),
+                y: Math.round((st.origWidgetY ?? cardCoords.y) + (st.resizeEdge === "n" ? originalHeight - nextH : 0)),
+                w: nextW,
+              },
             },
-          },
-        }));
+          }));
+        } else {
+          const originalWidth = st.origWidgetW ?? canvas.cardW;
+          const originalHeight = Math.max(1, startRect.height / dragScale);
+          const proportional = st.resizeEdge === "n";
+          const nw = clamp(snapValX(proportional ? originalWidth * (1 - resizeDy / originalHeight) : originalWidth + resizeDx), 96, 820);
+          if (
+            aligned?.guideX !== undefined &&
+            Math.abs((fromLeft ? startRect.right - nw * dragScale : startRect.left + nw * dragScale) - aligned.guideX) <= edgeTolerance
+          ) {
+            resizeGuideX = aligned.guideX;
+          }
+          updateCanvas((c) => ({
+            ...c,
+            widgetLayouts: {
+              ...c.widgetLayouts,
+              [wId]: {
+                anchor: "free",
+                x: (st.origWidgetX ?? cardCoords.x) + (fromLeft ? (st.origWidgetW ?? canvas.cardW) - nw : 0),
+                y: Math.round((st.origWidgetY ?? cardCoords.y + canvas.cardH + 12) + (proportional ? originalHeight * (1 - nw / originalWidth) : 0)),
+                w: nw,
+                scale: (canvas.widgetLayouts?.[wId]?.scale ?? 1) * (proportional ? nw / originalWidth : 1),
+              },
+            },
+          }));
+        }
       } else if (st.kind === "items-move") {
         const nextGuides: { x?: number; y?: number } = {};
         updateCanvas((c) => {
@@ -3911,8 +4260,16 @@ export function CustomCanvasStudio({
           for (const id of st.itemIds) {
             const orig = st.origItems[id];
             if (!orig) continue;
-            let nx = clamp(snapVal(orig.x + dx), -40, c.cardW - 24);
-            let ny = clamp(snapVal(orig.y + dy), -20, c.cardH - 20);
+            let nx = clamp(
+              snapVal(orig.x + dx),
+              -st.origCardX,
+              CUSTOM_STAGE_W - st.origCardX - 24
+            );
+            let ny = clamp(
+              snapVal(orig.y + dy),
+              -st.origCardY,
+              CUSTOM_STAGE_H - st.origCardY - 20
+            );
             if (st.itemIds.length === 1 && snapEnabled) {
               const centerTargetX = Math.round((c.cardW - orig.w) / 2);
               if (Math.abs(nx - centerTargetX) <= 6) {
@@ -3999,11 +4356,42 @@ export function CustomCanvasStudio({
       inDragRef.current = false;
       if (commit && finishedCanvas) {
         pushUndoSnapshot(dragStartSnap, false);
-        rawPatch((profile) => ({
-          ...profile,
-          designBaseline: profile.designBaseline ?? designPresentationSchema.parse(profile),
-          customCanvas: { ...finishedCanvas, enabled: true, designId: "custom" },
-        }));
+        rawPatch((profile) => {
+          let nextProfile = profile;
+          let nextCanvas = finishedCanvas;
+          if (kind === "widget-resize" && (targetId === "mc_character" || targetId === "roblox_character")) {
+            const pKey = targetId === "mc_character" ? "minecraft" : "roblox";
+            const ratio = targetId === "mc_character" ? 0.68 : 0.85;
+            const wl = finishedCanvas.widgetLayouts?.[targetId];
+            const existingCard = profile.widgets?.platformCards?.[pKey];
+            if (wl?.w && existingCard) {
+              const nextCharSize = clamp(Math.round(wl.w / ratio), 80, 420);
+              nextProfile = {
+                ...profile,
+                widgets: {
+                  ...profile.widgets,
+                  platformCards: {
+                    ...profile.widgets.platformCards,
+                    [pKey]: { ...existingCard, characterSize: nextCharSize },
+                  },
+                },
+              };
+              const { w: _ignoredW, ...restWl } = wl;
+              nextCanvas = {
+                ...finishedCanvas,
+                widgetLayouts: {
+                  ...(finishedCanvas.widgetLayouts ?? {}),
+                  [targetId]: restWl,
+                },
+              };
+            }
+          }
+          return {
+            ...nextProfile,
+            designBaseline: nextProfile.designBaseline ?? designPresentationSchema.parse(nextProfile),
+            customCanvas: { ...nextCanvas, enabled: true, designId: "custom" },
+          };
+        });
       }
       setDraggingContainerIds([]);
       setGuides({});
@@ -4838,32 +5226,65 @@ export function CustomCanvasStudio({
       const vcShowIcon = item.style?.viewCounterShowIcon ?? config.profile.viewCounterShowIcon ?? true;
       const vcCompact = item.style?.viewCounterCompact ?? config.profile.viewCounterCompact ?? false;
       const vcLabel = item.style?.viewCounterLabel ?? config.profile.viewCounterLabel ?? "";
+      const vcTextColor =
+        (item.style?.viewCounterTextColor ||
+          (item.style?.textColor && item.style.textColor !== "original" ? item.style.textColor : "") ||
+          config.profile.viewCounterTextColor ||
+          "").trim() || undefined;
+      const vcIconColor =
+        (item.style?.viewCounterIconColor || config.profile.viewCounterIconColor || "").trim() || undefined;
       const rawViews = (config.profile.baseViews ?? 0) + totalViews;
       const vcText = vcCompact
         ? Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 }).format(rawViews)
         : rawViews.toLocaleString();
+      const themedGlass =
+        vcStyle === "themed"
+          ? buildSocialGlass(appearance, {
+              themedSurface: cardSurfaceStyle,
+              inheritGlow: glowOn,
+              variant: "pill",
+              finish: "themed",
+              glow: glowOn,
+              glowColor: viewsGlowHex,
+            })
+          : null;
       const vcClass =
-        vcStyle === "solid"
-          ? "rounded-full bg-white text-black border border-transparent px-3 py-1 font-semibold"
-          : vcStyle === "minimal"
-            ? "border border-transparent px-1 py-1"
-            : vcStyle === "pill"
-              ? "rounded-full bg-white/[0.06] border border-white/[0.12] px-3 py-1"
-              : "rounded-lg bg-white/[0.03] border border-white/[0.06] px-2.5 py-1";
+        vcStyle === "themed"
+          ? "relative overflow-hidden rounded-full border px-3 py-1"
+          : vcStyle === "solid"
+            ? "rounded-full bg-white text-black border border-transparent px-3 py-1 font-semibold"
+            : vcStyle === "minimal"
+              ? "border border-transparent px-1 py-1"
+              : vcStyle === "pill"
+                ? "rounded-full bg-white/[0.06] border border-white/[0.12] px-3 py-1"
+                : "rounded-lg bg-white/[0.03] border border-white/[0.06] px-2.5 py-1";
       return (
         <div
+          data-dl-depth-surface={vcStyle === "themed" ? true : undefined}
+          data-dl-glow={vcStyle === "themed" && Boolean(themedGlass?.glowShadow) ? true : undefined}
           className={`inline-flex items-center gap-1.5 font-mono text-[11px] leading-4 whitespace-nowrap tabular-nums ${vcClass}`}
           style={{
-            color: vcStyle === "solid" ? "#000000" : customColor,
+            ...(themedGlass ? themedGlass.style : {}),
+            color: vcTextColor ?? (vcStyle === "solid" ? "#000000" : customColor),
             textShadow: glowOn ? `0 0 10px ${viewsGlowHex}88` : "none",
           }}
         >
-          {vcShowIcon && (
-            <Eye className="w-3.5 h-3.5 opacity-80" />
+          {vcStyle === "themed" && borderStyleMode === "beam" && (
+            <SocialSurfaceBeam accent={appearance.accentColor} secondary={appearance.secondaryAccent} />
           )}
-          <span>{vcText}</span>
+          {vcShowIcon && (
+            <Eye
+              className="relative w-3.5 h-3.5 opacity-90 shrink-0"
+              style={{
+                color:
+                  vcIconColor ??
+                  (vcStyle === "solid" ? "#000000" : vcTextColor || customColor),
+              }}
+            />
+          )}
+          <span className="relative">{vcText}</span>
           {vcLabel.trim() && (
-            <span className="opacity-70">{vcLabel.trim()}</span>
+            <span className="relative opacity-70">{vcLabel.trim()}</span>
           )}
         </div>
       );
@@ -5457,6 +5878,14 @@ export function CustomCanvasStudio({
   const selVcShowIcon = selStyle?.viewCounterShowIcon ?? config.profile.viewCounterShowIcon ?? true;
   const selVcCompact = selStyle?.viewCounterCompact ?? config.profile.viewCounterCompact ?? false;
   const selVcLabel = selStyle?.viewCounterLabel ?? config.profile.viewCounterLabel ?? "";
+  const selVcIconColor =
+    selStyle?.viewCounterIconColor ?? config.profile.viewCounterIconColor ?? appearance.accentColor ?? "#FFFFFF";
+  const selVcTextColor =
+    selStyle?.viewCounterTextColor ??
+    (selStyle?.textColor && selStyle.textColor !== "original" ? selStyle.textColor : undefined) ??
+    config.profile.viewCounterTextColor ??
+    appearance.textColor ??
+    "#FFFFFF";
   const selSocialStyle = selStyle?.socialStyle ?? appearance.socialStyle ?? "glass-icon";
   const selSocialFinish = selStyle?.socialButtonFinish ?? appearance.socialButtonFinish ?? "glass";
   const selSocialIconTheme =
@@ -5613,6 +6042,8 @@ export function CustomCanvasStudio({
     compact: selVcCompact,
     label: selVcLabel,
     position: config.profile.viewCounterPosition ?? "footer",
+    iconColor: selVcIconColor,
+    textColor: selVcTextColor,
     baseViews: config.profile.baseViews,
     viewCountMode: config.profile.viewCountMode ?? "per-ip",
   };
@@ -5639,10 +6070,17 @@ export function CustomCanvasStudio({
     if (values.showIcon !== undefined) stylePatch.viewCounterShowIcon = values.showIcon;
     if (values.compact !== undefined) stylePatch.viewCounterCompact = values.compact;
     if (values.label !== undefined) stylePatch.viewCounterLabel = values.label.slice(0, 24);
+    if (values.iconColor !== undefined) stylePatch.viewCounterIconColor = values.iconColor;
+    if (values.textColor !== undefined) {
+      stylePatch.viewCounterTextColor = values.textColor;
+      stylePatch.textColor = values.textColor;
+    }
     if (Object.keys(stylePatch).length > 0) setSelStyle(stylePatch);
     const profilePatch: ViewCounterPatch = {};
     if (values.show !== undefined) profilePatch.show = values.show;
     if (values.position !== undefined) profilePatch.position = values.position;
+    if (values.iconColor !== undefined) profilePatch.iconColor = values.iconColor;
+    if (values.textColor !== undefined) profilePatch.textColor = values.textColor;
     if (isOwner && values.baseViews !== undefined) profilePatch.baseViews = values.baseViews;
     if (isOwner && values.viewCountMode !== undefined) {
       profilePatch.viewCountMode = values.viewCountMode;
@@ -5700,6 +6138,44 @@ export function CustomCanvasStudio({
             }))
           }
         />
+        <WidgetDesignSelect
+          label="Lyrics animation"
+          value={lyricsCfg.lyricsAnimation ?? "smooth"}
+          options={[
+            { value: "none", label: "None" },
+            { value: "smooth", label: "Smooth" },
+            { value: "blur", label: "Blur focus" },
+            { value: "slide", label: "Slide" },
+            { value: "karaoke", label: "Karaoke" },
+          ]}
+          onChange={(v) =>
+            updateLyricsStyle({
+              lyricsAnimation: v as "none" | "smooth" | "blur" | "slide" | "karaoke",
+            })
+          }
+        />
+        <WidgetToggle
+          label="Lyrics glow"
+          checked={lyricsCfg.lyricsGlow ?? false}
+          onChange={(v) => updateLyricsStyle({ lyricsGlow: v })}
+        />
+        {(lyricsCfg.lyricsGlow ?? false) && (
+          <div className="dl-well">
+            <ColorRow
+              label="Glow color"
+              value={lyricsCfg.lyricsGlowColor ?? "#FFFFFF"}
+              onChange={(v) => updateLyricsStyle({ lyricsGlowColor: v })}
+            />
+            <MiniSlider
+              label="Glow intensity"
+              value={Math.round((lyricsCfg.lyricsGlowIntensity ?? 1) * 100)}
+              min={20}
+              max={200}
+              display={`${Math.round((lyricsCfg.lyricsGlowIntensity ?? 1) * 100)}%`}
+              onChange={(v) => updateLyricsStyle({ lyricsGlowIntensity: v / 100 })}
+            />
+          </div>
+        )}
         <details className="dl-fold">
           <summary>Lyrics player</summary>
           <div className="space-y-3">
@@ -5723,7 +6199,7 @@ export function CustomCanvasStudio({
               )}
               <MiniSlider label="Bar height" value={lyricsCfg.lyricsBarHeight ?? 56} min={40} max={96} display={`${lyricsCfg.lyricsBarHeight ?? 56}px`} onChange={(v) => updateLyricsStyle({ lyricsBarHeight: v })} />
             </>}
-            <WidgetToggle label="Top progress bar" checked={lyricsCfg.lyricsTopProgress ?? false} onChange={(v) => updateLyricsStyle({ lyricsTopProgress: v })} />
+            <WidgetToggle label="Playback bar" checked={lyricsCfg.lyricsTopProgress ?? false} onChange={(v) => updateLyricsStyle({ lyricsTopProgress: v })} />
             {(lyricsCfg.lyricsTopProgress ?? false) && (
               <div className="dl-well">
                 <ColorRow label="Progress color" value={lyricsCfg.lyricsTopProgressColor ?? "#FFFFFF"} onChange={(v) => updateLyricsStyle({ lyricsTopProgressColor: v })} />
@@ -6034,7 +6510,14 @@ export function CustomCanvasStudio({
                       (charCard?.characterSide ?? (isRoblox ? "left" : "right")) === "left"
                         ? "left-of-card"
                         : "right-of-card";
-                    const curAnchor = charLayout?.anchor ?? defaultAnchor;
+                    const presetCharOff = usingPresetInspector
+                      ? config.customCanvas?.[presetGeometryKey]?.[appearance.layout]?.[`widget:${wId}`]
+                      : undefined;
+                    const curAnchor = usingPresetInspector
+                      ? presetCharOff && (presetCharOff.x !== 0 || presetCharOff.y !== 0)
+                        ? "free"
+                        : defaultAnchor
+                      : (charLayout?.anchor ?? defaultAnchor);
                     const curYaw =
                       charCard?.characterYaw ??
                       (isRoblox ? 0 : curAnchor === "left-of-card" ? 26 : -26);
@@ -6065,6 +6548,30 @@ export function CustomCanvasStudio({
 
                     return (
                       <div className="space-y-3">
+                        {!isRoblox && charCard && (
+                          <section className="dl-card" data-sidebar-group data-sidebar-category="info">
+                            <h3 className="dl-card-title">NameMC</h3>
+                            <label className="dl-field">
+                              <span className="dl-field-label">Minecraft username</span>
+                              <input
+                                maxLength={32}
+                                type="text"
+                                placeholder="e.g. Notch"
+                                value={charCard.handle}
+                                onChange={(e) =>
+                                  patchChar({
+                                    handle: e.target.value,
+                                    displayName: "",
+                                    url: "",
+                                    subtitle: "",
+                                    statsText: "",
+                                  })
+                                }
+                                className="dl-glass-btn w-full text-white outline-none"
+                              />
+                            </label>
+                          </section>
+                        )}
                         <section className="dl-card" data-sidebar-group data-sidebar-category="appearance">
                           <h3 className="dl-card-title">Position &amp; size</h3>
                           <div className="space-y-3">
@@ -6083,21 +6590,46 @@ export function CustomCanvasStudio({
                                     type="button"
                                     aria-pressed={curAnchor === a.id}
                                     onClick={() => {
-                                      !usingPresetInspector && updateCanvas((c) => ({
-                                        ...c,
-                                        widgetLayouts: {
-                                          ...(c.widgetLayouts ?? {}),
-                                          [wId]: {
-                                            anchor: a.id,
-                                            x: c.widgetLayouts?.[wId]?.x ?? cardCoords.x + c.cardW + 14,
-                                            y: c.widgetLayouts?.[wId]?.y ?? cardCoords.y + 40,
+                                      if (usingPresetInspector) {
+                                        if (a.id === "left-of-card" || a.id === "right-of-card") {
+                                          const side = a.id === "left-of-card" ? "left" : "right";
+                                          patch((p) => {
+                                            const existingCard = p.widgets?.platformCards?.[pKey];
+                                            const withSide = existingCard
+                                              ? {
+                                                  ...p,
+                                                  widgets: {
+                                                    ...p.widgets,
+                                                    platformCards: {
+                                                      ...p.widgets.platformCards,
+                                                      [pKey]: { ...existingCard, characterSide: side },
+                                                    },
+                                                  },
+                                                }
+                                              : p;
+                                            const curOff = withSide.customCanvas?.[presetGeometryKey]?.[withSide.appearance.layout]?.[`widget:${wId}`];
+                                            return withPresetGeometry(withSide, {
+                                              [`widget:${wId}`]: { ...(curOff ?? {}), x: 0, y: 0 },
+                                            });
+                                          }, false);
+                                        }
+                                      } else {
+                                        updateCanvas((c) => ({
+                                          ...c,
+                                          widgetLayouts: {
+                                            ...(c.widgetLayouts ?? {}),
+                                            [wId]: {
+                                              anchor: a.id,
+                                              x: c.widgetLayouts?.[wId]?.x ?? cardCoords.x + c.cardW + 14,
+                                              y: c.widgetLayouts?.[wId]?.y ?? cardCoords.y + 40,
+                                            },
                                           },
-                                        },
-                                      }));
-                                      if (a.id === "left-of-card" || a.id === "right-of-card") {
-                                        patchChar({
-                                          characterSide: a.id === "left-of-card" ? "left" : "right",
-                                        });
+                                        }));
+                                        if (a.id === "left-of-card" || a.id === "right-of-card") {
+                                          patchChar({
+                                            characterSide: a.id === "left-of-card" ? "left" : "right",
+                                          });
+                                        }
                                       }
                                     }}
                                     className="dl-choice"
@@ -6109,11 +6641,11 @@ export function CustomCanvasStudio({
                             </div>
                             <MiniSlider
                               label="Size"
-                              value={clamp(curSize, 110, 260)}
-                              min={110}
-                              max={260}
+                              value={clamp(curSize, 80, 420)}
+                              min={80}
+                              max={420}
                               step={4}
-                              display={`${clamp(curSize, 110, 260)}px`}
+                              display={`${clamp(curSize, 80, 420)}px`}
                               onChange={(sz) => patchChar({ characterSize: sz })}
                             />
                           </div>
@@ -6180,6 +6712,10 @@ export function CustomCanvasStudio({
                     ? config.widgets?.platformCards?.[platformCardKey]
                     : undefined;
                   const isRobloxCard = platformCardKey === "roblox";
+                  const isMinecraftCard = platformCardKey === "minecraft";
+                  const hasFollowerStats = Boolean(
+                    platformCardKey && ["github", "youtube", "twitch", "roblox"].includes(platformCardKey)
+                  );
                   const liveRobloxCounts = isRobloxCard && platformCard?.autoSyncStats !== false;
                   const robloxDetailsOn = platformCard?.showRobloxDetails !== false;
                   const patchPlatformCard = (
@@ -6212,32 +6748,82 @@ export function CustomCanvasStudio({
                     <div className="space-y-3">
                       {platformCardKey && platformCard && platformButton && (
                         <>
-                          <section className="dl-card" data-sidebar-group data-sidebar-category="info">
-                            <h3 className="dl-card-title">Profile details</h3>
-                            <div className="space-y-2.5">
-                              {(
-                                [
-                                  ["handle", "Handle", 100],
-                                  ["displayName", "Display name", 64],
-                                  ["subtitle", "Subtitle", 80],
-                                  ["statsText", "Stats text", 80],
-                                  ["buttonLabel", "Button text", 24],
-                                  ["url", "Profile URL", 300],
-                                ] as const
-                              ).map(([key, label, max]) => (
-                                <label key={key} className="dl-field">
-                                  <span className="dl-field-label">{label}</span>
+                          {isMinecraftCard ? (
+                            <section className="dl-card" data-sidebar-group data-sidebar-category="info">
+                              <h3 className="dl-card-title">NameMC</h3>
+                              <div className="space-y-3">
+                                <label className="dl-field">
+                                  <span className="dl-field-label">Minecraft username</span>
                                   <input
-                                    maxLength={max}
-                                    type={key === "url" ? "url" : "text"}
-                                    value={platformCard[key]}
-                                    onChange={(e) => patchPlatformCard({ [key]: e.target.value })}
+                                    maxLength={32}
+                                    type="text"
+                                    placeholder="e.g. Notch"
+                                    value={platformCard.handle}
+                                    onChange={(e) =>
+                                      patchPlatformCard({
+                                        handle: e.target.value,
+                                        displayName: "",
+                                        url: "",
+                                        subtitle: "",
+                                        statsText: "",
+                                      })
+                                    }
                                     className="dl-glass-btn w-full text-white outline-none"
                                   />
                                 </label>
-                              ))}
-                            </div>
-                          </section>
+                                <div className="dl-field">
+                                  <span className="dl-field-label">Profile icon</span>
+                                  <StudioSelect
+                                    value={platformCard.avatarIconStyle ?? "face"}
+                                    onChange={(v) =>
+                                      patchPlatformCard({
+                                        avatarIconStyle: v as "face" | "head" | "body" | "logo",
+                                      })
+                                    }
+                                    options={[
+                                      { value: "face", label: "Face" },
+                                      { value: "head", label: "3D head" },
+                                      { value: "body", label: "3D body" },
+                                      { value: "logo", label: "NameMC logo" },
+                                    ]}
+                                    className="dl-select-trigger"
+                                  />
+                                </div>
+                                <WidgetToggle
+                                  label="3D Minecraft character"
+                                  checked={platformCard.showCharacter ?? true}
+                                  onChange={(v) => patchPlatformCard({ showCharacter: v })}
+                                />
+                              </div>
+                            </section>
+                          ) : (
+                            <section className="dl-card" data-sidebar-group data-sidebar-category="info">
+                              <h3 className="dl-card-title">Profile details</h3>
+                              <div className="space-y-2.5">
+                                {(
+                                  [
+                                    ["handle", "Handle", 100],
+                                    ["displayName", "Display name", 64],
+                                    ["subtitle", "Subtitle", 80],
+                                    ["statsText", "Stats text", 80],
+                                    ["buttonLabel", "Button text", 24],
+                                    ["url", "Profile URL", 300],
+                                  ] as const
+                                ).map(([key, label, max]) => (
+                                  <label key={key} className="dl-field">
+                                    <span className="dl-field-label">{label}</span>
+                                    <input
+                                      maxLength={max}
+                                      type={key === "url" ? "url" : "text"}
+                                      value={platformCard[key]}
+                                      onChange={(e) => patchPlatformCard({ [key]: e.target.value })}
+                                      className="dl-glass-btn w-full text-white outline-none"
+                                    />
+                                  </label>
+                                ))}
+                              </div>
+                            </section>
+                          )}
 
                           <section className="dl-card" data-sidebar-group data-sidebar-category="info">
                             <h3 className="dl-card-title">Visible data</h3>
@@ -6254,7 +6840,7 @@ export function CustomCanvasStudio({
                                 checked={platformCard.showName !== false}
                                 onChange={(v) => patchPlatformCard({ showName: v })}
                               />
-                              {(!isRobloxCard || platformCard.subtitle.trim()) && (
+                              {!isMinecraftCard && (!isRobloxCard || platformCard.subtitle.trim()) && (
                                 <WidgetToggle
                                   variant="checkbox"
                                   label="Subtitle"
@@ -6262,13 +6848,15 @@ export function CustomCanvasStudio({
                                   onChange={(v) => patchPlatformCard({ showSubtitle: v })}
                                 />
                               )}
-                              <WidgetToggle
-                                variant="checkbox"
-                                label="@handle"
-                                checked={platformCard.showIdentity}
-                                onChange={(v) => patchPlatformCard({ showIdentity: v })}
-                              />
-                              {(!isRobloxCard || (!liveRobloxCounts && platformCard.statsText.trim())) && (
+                              {!isMinecraftCard && (
+                                <WidgetToggle
+                                  variant="checkbox"
+                                  label="@handle"
+                                  checked={platformCard.showIdentity}
+                                  onChange={(v) => patchPlatformCard({ showIdentity: v })}
+                                />
+                              )}
+                              {!isMinecraftCard && (!isRobloxCard || (!liveRobloxCounts && platformCard.statsText.trim())) && (
                                 <WidgetToggle
                                   variant="checkbox"
                                   label="Stats line"
@@ -6282,7 +6870,7 @@ export function CustomCanvasStudio({
                                   }
                                 />
                               )}
-                              {(!isRobloxCard || (liveRobloxCounts && robloxVisibleStats?.count !== undefined)) && (
+                              {hasFollowerStats && (!isRobloxCard || (liveRobloxCounts && robloxVisibleStats?.count !== undefined)) && (
                                 <WidgetToggle
                                   variant="checkbox"
                                   label={platformCardKey === "roblox" ? "Followers" : "Followers / subs"}
@@ -8481,10 +9069,6 @@ export function CustomCanvasStudio({
                             isOwner={isOwner}
                             ownerSummary={ownerTrackingSummary}
                           />
-                          <section className="dl-card" data-sidebar-group data-sidebar-category="appearance">
-                            <h3 className="dl-card-title">Text color</h3>
-                            {renderTextColorRow()}
-                          </section>
                           <section className="dl-card" data-sidebar-group data-sidebar-category="motion">
                             <h3 className="dl-card-title">Glow</h3>
                             {renderGlowControls()}
@@ -9001,22 +9585,40 @@ export function CustomCanvasStudio({
           />
           );
         })}
-        <div className="pointer-events-none absolute z-50 [&>button]:pointer-events-auto" style={{
-          left: clamp(box.x, 12, stageW - 24),
-          top: clamp(box.y, 12, Math.max(12, presetStageH - 24)),
-          width: Math.max(24, Math.min(box.w, stageW - Math.max(12, box.x) - 12)),
-          height: Math.max(24, Math.min(box.h, presetStageH - Math.max(12, box.y) - 12)),
-        }}>
-          {transformControls(selection)}
-        </div>
-        {selection !== "card" && selection !== "avatar" && selection !== "name" && (
-          <button type="button" data-preset-ui aria-label="Remove element"
-            className="absolute z-50 flex h-6 w-6 items-center justify-center rounded-full bg-white text-black shadow-lg"
-            style={{ left: Math.max(0, box.x - 12), top: clamp(box.y + box.h - 12, 0, Math.max(0, presetStageH - 24)) }}
-            onClick={() => hidePresetElement(selection)}>
-            <X className="h-3.5 w-3.5" />
-          </button>
-        )}
+        {(() => {
+          const isSmallBox = box.w < 78 || box.h < 42;
+          const padX = isSmallBox ? 14 : 0;
+          const padY = isSmallBox ? 12 : 0;
+          const ctrlLeft = clamp(box.x - padX, 12, Math.max(12, stageW - 24));
+          const ctrlTop = clamp(box.y - padY, 12, Math.max(12, presetStageH - 24));
+          const ctrlW = Math.max(24, Math.min(box.w + padX * 2, stageW - ctrlLeft - 12));
+          const ctrlH = Math.max(24, Math.min(box.h + padY * 2, presetStageH - ctrlTop - 12));
+          return (
+            <>
+              <div
+                className="pointer-events-none absolute z-50 [&>button]:pointer-events-auto"
+                style={{ left: ctrlLeft, top: ctrlTop, width: ctrlW, height: ctrlH }}
+              >
+                {transformControls(selection)}
+              </div>
+              {selection !== "card" && selection !== "avatar" && selection !== "name" && (
+                <button
+                  type="button"
+                  data-preset-ui
+                  aria-label="Remove element"
+                  className="absolute z-50 flex h-6 w-6 items-center justify-center rounded-full bg-white text-black shadow-lg"
+                  style={{
+                    left: Math.max(0, ctrlLeft - 12),
+                    top: clamp(ctrlTop + ctrlH - 12, 0, Math.max(0, presetStageH - 24)),
+                  }}
+                  onClick={() => hidePresetElement(selection)}
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </>
+          );
+        })()}
       </>
     );
   })();
@@ -9171,43 +9773,63 @@ export function CustomCanvasStudio({
         onPointerCancel={() => { backgroundPress.current = null; }}
       >
         {deviceView === "desktop" ? (
-          showingNamedDesign ? (
-            <div data-background-selected={backgroundSelected && editing || undefined} className="dl-no-scrollbar relative flex-1 min-w-0 overflow-y-auto overflow-x-hidden bg-transparent">
-              <div
-                ref={presetStageRef}
-                onPointerDown={handlePresetPointerDown}
-                onPointerUp={finishBackgroundPress}
-                onDoubleClick={handlePresetDoubleClick}
-                onClickCapture={preventPresetNavigation}
-                className="relative mx-auto flex min-h-full w-full select-none justify-center"
-              >
-                <div className="pointer-events-none absolute inset-0 overflow-hidden">
-                  <BackgroundCanvas background={config.background} accentColor={config.appearance.accentColor} secondaryAccent={config.appearance.secondaryAccent} contained />
-                  <ProfileShaderLayer shader={config.appearance.profileShader ?? "none"} accentColor={config.appearance.accentColor} contained />
-                  <ProfileOverlayFx effect={config.appearance.overlayEffect ?? "none"} opacity={appearance.overlayOpacity ?? 0.7} accentColor={appearance.overlayColor || appearance.accentColor} secondaryColor={appearance.overlaySecondaryColor || (appearance.overlayEffect === "grid" ? appearance.overlayColor || appearance.accentColor : undefined)} gridSpacing={appearance.overlayGridSpacing} contained />
+          showingNamedDesign ? (() => {
+            const desktopRefW = 1080;
+            const desktopScale = presetStageW > 0 && presetStageW < desktopRefW
+              ? Math.max(0.45, presetStageW / desktopRefW)
+              : 1;
+            return (
+              <div data-background-selected={backgroundSelected && editing || undefined} className="dl-no-scrollbar relative flex-1 min-w-0 overflow-y-auto overflow-x-hidden bg-transparent">
+                <div
+                  ref={presetStageRef}
+                  onPointerDown={handlePresetPointerDown}
+                  onPointerUp={finishBackgroundPress}
+                  onDoubleClick={handlePresetDoubleClick}
+                  onClickCapture={preventPresetNavigation}
+                  className="relative mx-auto flex min-h-full w-full select-none justify-center"
+                >
+                  <div className="pointer-events-none absolute inset-0 overflow-hidden">
+                    <BackgroundCanvas background={config.background} accentColor={config.appearance.accentColor} secondaryAccent={config.appearance.secondaryAccent} contained />
+                    <ProfileShaderLayer shader={config.appearance.profileShader ?? "none"} accentColor={config.appearance.accentColor} contained />
+                    <ProfileOverlayFx effect={config.appearance.overlayEffect ?? "none"} opacity={appearance.overlayOpacity ?? 0.7} accentColor={appearance.overlayColor || appearance.accentColor} secondaryColor={appearance.overlaySecondaryColor || (appearance.overlayEffect === "grid" ? appearance.overlayColor || appearance.accentColor : undefined)} gridSpacing={appearance.overlayGridSpacing} contained />
+                  </div>
+                  <div
+                    className="relative flex min-h-full shrink-0 justify-center"
+                    style={
+                      desktopScale < 1
+                        ? {
+                            width: desktopRefW,
+                            minWidth: desktopRefW,
+                            transform: `scale(${desktopScale})`,
+                            transformOrigin: "top center",
+                          }
+                        : { width: "100%" }
+                    }
+                  >
+                    <ProfileExperience
+                      config={presetPreviewConfig}
+                      totalViews={totalViews}
+                      previewMode
+                      fullScreenPreview
+                      presetOverflowVisible
+                      renderBackground={false}
+                      presetEdit={editing}
+                      disableContainerTilt={editing}
+                      presetSelected={presetSelection}
+                      presetDraggingId={presetDraggingId}
+                      discordVerified={discordVerified}
+                      discordAvatarUrl={discordAvatarUrl}
+                      previewApiBase={apiBase}
+                      onLyricsLineCountChange={setLyricLineCount}
+                    />
+                  </div>
+                  {presetGuides.x !== undefined && <div aria-hidden="true" className="pointer-events-none absolute inset-y-0 z-[55] w-px bg-white/60" style={{left:presetGuides.x}} />}
+                  {presetGuides.y !== undefined && <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 z-[55] h-px bg-white/60" style={{top:presetGuides.y}} />}
+                  {presetFloatingLayer}
                 </div>
-                <ProfileExperience
-                  config={presetPreviewConfig}
-                  totalViews={totalViews}
-                  previewMode
-                  fullScreenPreview
-                  presetOverflowVisible
-                  renderBackground={false}
-                  presetEdit={editing}
-                  disableContainerTilt={editing}
-                  presetSelected={presetSelection}
-                  presetDraggingId={presetDraggingId}
-                  discordVerified={discordVerified}
-                  discordAvatarUrl={discordAvatarUrl}
-                  previewApiBase={apiBase}
-                  onLyricsLineCountChange={setLyricLineCount}
-                />
-                {presetGuides.x !== undefined && <div aria-hidden="true" className="pointer-events-none absolute inset-y-0 z-[55] w-px bg-white/60" style={{left:presetGuides.x}} />}
-                {presetGuides.y !== undefined && <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 z-[55] h-px bg-white/60" style={{top:presetGuides.y}} />}
-                {presetFloatingLayer}
               </div>
-            </div>
-          ) : (<>
+            );
+          })() : (<>
         {elementsDrawerOpen && (
           <aside className="absolute inset-y-0 left-0 w-60 sm:relative shrink-0 border-r border-white/[0.11] bg-black/88 backdrop-blur-2xl p-3.5 flex flex-col gap-3 z-20 overflow-y-auto">
             <div className="flex items-center justify-between">
@@ -9221,7 +9843,7 @@ export function CustomCanvasStudio({
               </button>
             </div>
             <p className="text-[11px] text-zinc-500 leading-relaxed">
-              Show, hide, or select items already configured in Interface, Links, or Music.
+              Show, hide, or select items already configured in Custom, Links, or Music.
             </p>
             <div className="space-y-1">
               <button
@@ -9516,7 +10138,9 @@ export function CustomCanvasStudio({
                     : keyBase === "views"
                       ? {
                           borderRadius:
-                            ringVcStyle === "solid" || ringVcStyle === "pill" ? 9999 : 8,
+                            ringVcStyle === "solid" || ringVcStyle === "pill" || ringVcStyle === "themed"
+                              ? 9999
+                              : 8,
                         }
                       : {};
                 const canDuplicateVariant =
@@ -9531,6 +10155,8 @@ export function CustomCanvasStudio({
                   keyBase === "links";
                 const pickerKind = keyBase === "badges" ? "badges" : keyBase === "links" ? "links" : null;
                 const linksWidthFixed = keyBase === "links" && Boolean(it.style?.linksFixedWidth);
+                const isCompactHitTarget =
+                  keyBase === "views" || keyBase === "share" || keyBase === "link" || keyBase === "badges";
                 return (
                   <div
                     key={entry.id}
@@ -9554,13 +10180,13 @@ export function CustomCanvasStudio({
                         keyBase === "links"
                           ? Math.max(it.w ?? 320, canvas.cardW - it.x)
                           : undefined,
-                      zIndex: it.z ?? 4,
+                      zIndex: isPrimary ? Math.max(it.z ?? 4, 24) : isCompactHitTarget ? Math.max(it.z ?? 4, 12) : (it.z ?? 4),
                       ...itemWrapperStyle,
                       ...elementRingRadius,
                     }}
                     className={`group cursor-grab active:cursor-grabbing select-none ${
                       isAvatar ? avatarShapeCls : "rounded-2xl"
-                    }`}
+                    } ${isCompactHitTarget ? "before:content-[''] before:absolute before:-inset-2 before:rounded-xl" : ""}`}
                   >
                     {selectionOutline(isSelected)}
                     {renderElementContent(entry.id, it)}
@@ -9663,7 +10289,9 @@ export function CustomCanvasStudio({
                 const defaultAnchor =
                   (mcCard.characterSide ?? "right") === "left" ? "left-of-card" : "right-of-card";
                 const anchor = mcLayout?.anchor ?? defaultAnchor;
-                const charH = mcCard.characterSize ?? 190;
+                const charH = mcLayout?.w
+                  ? clamp(Math.round(mcLayout.w / 0.68), 80, 420)
+                  : (mcCard.characterSize ?? 190);
                 const charW = Math.round(charH * 0.68);
                 const isSel = primarySelection === "widget:mc_character";
                 const isSelectedAny = selectedIds.includes("widget:mc_character");
@@ -9700,7 +10328,7 @@ export function CustomCanvasStudio({
                       e.stopPropagation();
                       openInspector("widget:mc_character");
                     }}
-                    style={{ ...posStyle, ...canvasTransformStyle(canvas.containerTransforms?.["widget:mc_character"]), zIndex: 22 }}
+                    style={{ ...posStyle, ...canvasTransformStyle(canvas.containerTransforms?.["widget:mc_character"]), zIndex: 30 }}
                     className="group cursor-move select-none rounded-2xl"
                   >
                     {selectionOutline(isSelectedAny)}
@@ -9714,8 +10342,16 @@ export function CustomCanvasStudio({
                         height={charH}
                       />
                     </div>
-                    {isSel && transformControls("widget:mc_character")}
-                    {isSel && deleteButton("widget:mc_character")}
+                    {isSel && (
+                      <>
+                        {transformControls("widget:mc_character")}
+                        {deleteButton("widget:mc_character")}
+                        <div aria-label="Resize from top" role="separator" onPointerDown={(e) => startDrag(e, "widget-resize", "mc_character", "n")} className="absolute -top-1.5 left-1/2 z-30 h-3 w-9 -translate-x-1/2 cursor-ns-resize touch-none rounded-full bg-white/80" />
+                        <div aria-label="Resize from bottom" role="separator" onPointerDown={(e) => startDrag(e, "widget-resize", "mc_character", "s")} className="absolute -bottom-1.5 left-1/2 z-30 h-3 w-9 -translate-x-1/2 cursor-ns-resize touch-none rounded-full bg-white/80" />
+                        <div aria-label="Resize from left" role="separator" onPointerDown={(e) => startDrag(e, "widget-resize", "mc_character", "w")} className="absolute top-1/2 -left-1.5 z-30 h-8 w-3 -translate-y-1/2 cursor-ew-resize touch-none rounded-full bg-white/80" />
+                        <div aria-label="Resize from right" role="separator" onPointerDown={(e) => startDrag(e, "widget-resize", "mc_character", "e")} className="absolute top-1/2 -right-1.5 z-30 h-8 w-3 -translate-y-1/2 cursor-ew-resize touch-none rounded-full bg-white/80" />
+                      </>
+                    )}
                   </div>
                 );
               })()}
@@ -9729,7 +10365,9 @@ export function CustomCanvasStudio({
                 const defaultAnchor =
                   (rbCard.characterSide ?? "left") === "left" ? "left-of-card" : "right-of-card";
                 const anchor = rbLayout?.anchor ?? defaultAnchor;
-                const charH = rbCard.characterSize ?? 200;
+                const charH = rbLayout?.w
+                  ? clamp(Math.round(rbLayout.w / 0.85), 80, 420)
+                  : (rbCard.characterSize ?? 200);
                 const charW = Math.round(charH * 0.85);
                 const isSel = primarySelection === "widget:roblox_character";
                 const isSelectedAny = selectedIds.includes("widget:roblox_character");
@@ -9766,7 +10404,7 @@ export function CustomCanvasStudio({
                       e.stopPropagation();
                       openInspector("widget:roblox_character");
                     }}
-                    style={{ ...posStyle, ...canvasTransformStyle(canvas.containerTransforms?.["widget:roblox_character"]), zIndex: 22 }}
+                    style={{ ...posStyle, ...canvasTransformStyle(canvas.containerTransforms?.["widget:roblox_character"]), zIndex: 30 }}
                     className="group cursor-move select-none rounded-2xl"
                   >
                     {selectionOutline(isSelectedAny)}
@@ -9778,8 +10416,16 @@ export function CustomCanvasStudio({
                         height={charH}
                       />
                     </div>
-                    {isSel && transformControls("widget:roblox_character")}
-                    {isSel && deleteButton("widget:roblox_character")}
+                    {isSel && (
+                      <>
+                        {transformControls("widget:roblox_character")}
+                        {deleteButton("widget:roblox_character")}
+                        <div aria-label="Resize from top" role="separator" onPointerDown={(e) => startDrag(e, "widget-resize", "roblox_character", "n")} className="absolute -top-1.5 left-1/2 z-30 h-3 w-9 -translate-x-1/2 cursor-ns-resize touch-none rounded-full bg-white/80" />
+                        <div aria-label="Resize from bottom" role="separator" onPointerDown={(e) => startDrag(e, "widget-resize", "roblox_character", "s")} className="absolute -bottom-1.5 left-1/2 z-30 h-3 w-9 -translate-x-1/2 cursor-ns-resize touch-none rounded-full bg-white/80" />
+                        <div aria-label="Resize from left" role="separator" onPointerDown={(e) => startDrag(e, "widget-resize", "roblox_character", "w")} className="absolute top-1/2 -left-1.5 z-30 h-8 w-3 -translate-y-1/2 cursor-ew-resize touch-none rounded-full bg-white/80" />
+                        <div aria-label="Resize from right" role="separator" onPointerDown={(e) => startDrag(e, "widget-resize", "roblox_character", "e")} className="absolute top-1/2 -right-1.5 z-30 h-8 w-3 -translate-y-1/2 cursor-ew-resize touch-none rounded-full bg-white/80" />
+                      </>
+                    )}
                   </div>
                 );
               })()}
@@ -9857,6 +10503,10 @@ export function CustomCanvasStudio({
                     lyricsBarBorderColor={config.music.styleSettings?.lyrics?.lyricsBarBorderColor}
                     lyricsBarBorderOpacity={config.music.styleSettings?.lyrics?.lyricsBarBorderOpacity}
                     lyricsBarBorderWidth={config.music.styleSettings?.lyrics?.lyricsBarBorderWidth}
+                    lyricsAnimation={config.music.styleSettings?.lyrics?.lyricsAnimation}
+                    lyricsGlow={config.music.styleSettings?.lyrics?.lyricsGlow}
+                    lyricsGlowColor={config.music.styleSettings?.lyrics?.lyricsGlowColor}
+                    lyricsGlowIntensity={config.music.styleSettings?.lyrics?.lyricsGlowIntensity}
                     cardSurfaceStyle={cardSurfaceStyle}
                     accentColor={resolveContainerStyle({ matchMain: true, ...config.music.style }, appearance, appearance.accentColor).accentColor ?? appearance.accentColor}
                     playButtonColor={config.music.style?.playButtonColor}

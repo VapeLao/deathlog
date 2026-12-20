@@ -1292,12 +1292,12 @@ export function InterfaceVisualPanel({
                   )}
                   <ToggleRow
                     compact
-                    label="Top progress bar"
+                    label="Playback bar"
                     checked={lyricsStyle.lyricsTopProgress ?? false}
                     onChange={(v) => updateLyricsStyle({ lyricsTopProgress: v })}
                   />
                   <p className="text-[10.5px] leading-snug text-zinc-500">
-                    Thin song-progress bar at the top of the lyrics player.
+                    Seekable song progress bar with elapsed and total time.
                   </p>
                   {lyricsStyle.lyricsTopProgress && (
                     <ColorField

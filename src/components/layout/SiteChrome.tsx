@@ -83,9 +83,6 @@ export function SiteHeader({ isSignedIn = false }: SiteHeaderProps) {
             <span className="font-brand text-[15px] font-medium tracking-[-0.02em] text-white dl-glow-text">
               deathlog<span className="text-zinc-500">.</span>lol
             </span>
-            <span className="font-mono text-[9px] uppercase tracking-[0.16em] px-1.5 py-0.5 rounded-md border border-white/[0.15] bg-white/[0.06] text-zinc-300 leading-none">
-              BETA
-            </span>
           </Link>
 
           {/* Center Nav */}

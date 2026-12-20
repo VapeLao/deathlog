@@ -111,6 +111,11 @@ export const containerStyleSchema = z.object({
   mediaOpacity: z.number().min(0).max(1).optional(),
   mediaBlur: z.number().min(0).max(24).optional(),
   mediaDim: z.number().min(0).max(0.9).optional(),
+  surfaceFx: z
+    .enum(["none", "stars", "shooting", "rain", "lightning", "glitch", "retro"])
+    .optional(),
+  surfaceFxOpacity: z.number().min(0.08).max(1).optional(),
+  surfaceFxSparkles: z.boolean().optional(),
 });
 export type ContainerStyle = z.infer<typeof containerStyleSchema>;
 
@@ -382,6 +387,11 @@ const profileConfigBaseSchema = z.object({
         shadowBlur: z.number().min(0).max(80).default(48),
         shadowOpacity: z.number().min(0).max(0.8).default(0.45),
         shadowColor: z.string().max(32).default("#000000"),
+        surfaceFx: z
+          .enum(["none", "stars", "shooting", "rain", "lightning", "glitch", "retro"])
+          .optional(),
+        surfaceFxOpacity: z.number().min(0.08).max(1).optional(),
+        surfaceFxSparkles: z.boolean().optional(),
       })
       .optional(),
     accentColor: z.string().max(32).default("#8B5CF6"),

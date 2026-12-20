@@ -55,6 +55,7 @@ export function MusicClipEditor({
   clipStartSec,
   clipLengthSec,
   previewVolume,
+  compact = false,
   onChange,
 }: {
   sourceMode: "upload" | "embed";
@@ -63,6 +64,7 @@ export function MusicClipEditor({
   clipStartSec: number;
   clipLengthSec?: number;
   previewVolume?: number;
+  compact?: boolean;
   onChange: (patch: MusicClipPatch) => void;
 }) {
   const hasExplicitLength =
@@ -174,7 +176,6 @@ export function MusicClipEditor({
   const selStart = clamp(requestedStart, 0, Math.max(0, timelineDuration - 1));
   const maxAvailableLen = Math.max(1, timelineDuration - selStart);
   const selLen = requestedLength !== null ? clamp(requestedLength, 1, maxAvailableLen) : maxAvailableLen;
-  const selEnd = selStart + selLen;
   const previewLength =
     knownDuration > 0
       ? Math.max(0.1, Math.min(selLen, Math.max(0.1, knownDuration - Math.min(selStart, knownDuration - 0.1))))
@@ -574,7 +575,7 @@ export function MusicClipEditor({
   ];
 
   return (
-    <div className="space-y-3.5">
+    <div className={compact ? "space-y-2" : "space-y-3.5"}>
       {isSoundCloud && soundcloudEmbedUrl && (
         <iframe
           key={soundcloudEmbedUrl}
@@ -590,20 +591,21 @@ export function MusicClipEditor({
         />
       )}
 
-      <div className="flex flex-wrap items-baseline justify-between gap-2 min-w-0">
-        <div>
-          <div className="text-sm font-medium text-white">Song clip</div>
-          <p className="text-[13px] text-zinc-400 mt-0.5">
-            Drag the handles to trim the track, or leave it full length.
-          </p>
+      <div className="min-w-0">
+        <div className={compact ? "text-xs font-medium text-white" : "text-sm font-medium text-white"}>
+          Song clip
         </div>
-        <span className="font-mono text-xs text-zinc-400 tabular-nums shrink-0">
-          {formatClock(selStart)} – {formatClock(selEnd)}
-        </span>
+        <p className={compact ? "text-[11px] text-zinc-500 mt-0.5" : "text-[13px] text-zinc-400 mt-0.5"}>
+          Drag the handles to trim the track, or leave it full length.
+        </p>
       </div>
 
       {/* Waveform clip selector */}
-      <div className="dl-studio-subcard rounded-2xl px-4 py-4 flex items-center gap-4">
+      <div
+        className={`dl-studio-subcard flex items-center ${
+          compact ? "rounded-xl px-3 py-2.5 gap-3" : "rounded-2xl px-4 py-4 gap-4"
+        }`}
+      >
         <button
           type="button"
           disabled={!canListen || resolving}
@@ -616,24 +618,32 @@ export function MusicClipEditor({
               : "No audio preview available"
           }
           aria-label={previewing ? "Stop clip preview" : "Listen to clip preview"}
-          className="w-10 h-10 rounded-full bg-white hover:bg-zinc-200 text-black flex items-center justify-center transition cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed shrink-0"
+          className={`${
+            compact ? "w-8 h-8" : "w-10 h-10"
+          } rounded-full bg-white hover:bg-zinc-200 text-black flex items-center justify-center transition cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed shrink-0`}
         >
           {previewing ? (
-            <Pause className="w-4 h-4 fill-current" />
+            <Pause className={compact ? "w-3.5 h-3.5 fill-current" : "w-4 h-4 fill-current"} />
           ) : (
-            <Play className="w-4 h-4 fill-current ml-0.5" />
+            <Play className={compact ? "w-3.5 h-3.5 fill-current ml-0.5" : "w-4 h-4 fill-current ml-0.5"} />
           )}
         </button>
 
         <div
           ref={trackRef}
           onPointerDown={handleTrackPointerDown}
-          className={`relative flex-1 h-14 select-none touch-none flex items-center ${
+          className={`relative flex-1 ${
+            compact ? "h-10" : "h-14"
+          } select-none touch-none flex items-center ${
             dragging ? "cursor-grabbing" : "cursor-pointer"
           }`}
         >
           {/* Organic waveform bars across the full track */}
-          <div className="pointer-events-none absolute inset-x-0 inset-y-2 flex items-center gap-[3px]">
+          <div
+            className={`pointer-events-none absolute inset-x-0 ${
+              compact ? "inset-y-1.5 gap-[2px]" : "inset-y-2 gap-[3px]"
+            } flex items-center`}
+          >
             {WAVE_HEIGHTS.map((h, i) => {
               const barPct = ((i + 0.5) / WAVE_HEIGHTS.length) * 100;
               const inWindow = barPct >= leftPct && barPct <= leftPct + widthPct;
@@ -683,7 +693,11 @@ export function MusicClipEditor({
               className="absolute -left-2 top-0 h-full w-4 flex items-center justify-center cursor-ew-resize group"
               title="Drag to adjust start"
             >
-              <span className="block w-[3px] h-4 rounded-full bg-white shadow group-hover:h-5 transition-all" />
+              <span
+                className={`block w-[3px] ${
+                  compact ? "h-3 group-hover:h-4" : "h-4 group-hover:h-5"
+                } rounded-full bg-white shadow transition-all`}
+              />
             </div>
             {/* Right resize handle */}
             <div
@@ -691,7 +705,11 @@ export function MusicClipEditor({
               className="absolute -right-2 top-0 h-full w-4 flex items-center justify-center cursor-ew-resize group"
               title="Drag to adjust length"
             >
-              <span className="block w-[3px] h-4 rounded-full bg-white shadow group-hover:h-5 transition-all" />
+              <span
+                className={`block w-[3px] ${
+                  compact ? "h-3 group-hover:h-4" : "h-4 group-hover:h-5"
+                } rounded-full bg-white shadow transition-all`}
+              />
             </div>
           </div>
 
@@ -704,7 +722,11 @@ export function MusicClipEditor({
           )}
         </div>
 
-        <span className="font-mono text-xs text-zinc-400 tabular-nums shrink-0 w-11 text-right">
+        <span
+          className={`font-mono ${
+            compact ? "text-[11px] w-9" : "text-xs w-11"
+          } text-zinc-400 tabular-nums shrink-0 text-right`}
+        >
           {durationKnown ? formatClock(knownDuration) : formatClock(timelineDuration)}
         </span>
       </div>

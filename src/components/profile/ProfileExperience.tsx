@@ -1,6 +1,7 @@
 "use client";
 
 import { CanvasInnerSurface } from "@/components/profile/CanvasInnerSurface";
+import { CardSurfaceFx } from "@/components/profile/CardSurfaceFx";
 import { CanvasCardBanner } from "@/components/profile/CanvasCardBanner";
 import { CardAudioHalo } from "@/components/profile/CardAudioHalo";
 import { SocialSurfaceBeam } from "@/components/profile/SocialSurfaceMedia";
@@ -106,6 +107,8 @@ interface Props {
   allowManualStatusDot?: boolean;
   /** Reports the active track's available lyric-line count (null when loading/unavailable). */
   onLyricsLineCountChange?: (count: number | null) => void;
+  /** Silent lightweight preview mode for landing page showcase cards (no hidden iframes or live polling). */
+  staticPreview?: boolean;
 }
 
 const STAGE_WIDTH = 900;
@@ -164,6 +167,7 @@ export function ProfileExperience({
   discordAvatarUrl,
   allowManualStatusDot = true,
   onLyricsLineCountChange,
+  staticPreview = false,
 }: Props) {
   const { profile, intro, background, appearance, music, socials, badges, discord } = config;
   const discordConnected = discordVerified !== false;
@@ -312,7 +316,7 @@ export function ProfileExperience({
 
   // Real-time WebSocket Discord presence (<200ms updates for Spotify, games, avatar & status)
   const discordPresence = useDiscordLive(
-    Boolean(discord?.enabled && discordConnected),
+    Boolean(!staticPreview && discord?.enabled && discordConnected),
     discord?.userId ?? "",
     previewMode,
     previewApiBase,
@@ -849,7 +853,14 @@ export function ProfileExperience({
     if (!off) return undefined;
     const style = {
       width: off.width,
-      height: off.height,
+      // Use minHeight on the main card so growing content (such as increasing
+      // Visible lyric lines on Lyrics Card) expands the card border naturally
+      // instead of overflowing and detaching the embedded player bar.
+      ...(off.height !== undefined
+        ? id === "card"
+          ? { minHeight: off.height }
+          : { height: off.height }
+        : {}),
       ...canvasTransformStyle(off.style),
       // The Float keyframes use translate, so they need the saved position
       // as their origin. The inline translate also covers reduced motion.
@@ -957,6 +968,14 @@ export function ProfileExperience({
         )}
       {custom && <CanvasCardBanner profile={profile} cardColor={appearance.cardColor} />}
       {custom && <CanvasInnerSurface surface={cardSurface} />}
+      {cardSurface && (custom || !transparentMinimal) && (cardSurface.surfaceFx && cardSurface.surfaceFx !== "none" || cardSurface.surfaceFxSparkles) && (
+        <CardSurfaceFx
+          effect={cardSurface.surfaceFx}
+          opacity={cardSurface.surfaceFxOpacity ?? 0.45}
+          sparkles={Boolean(cardSurface.surfaceFxSparkles)}
+          className="z-0"
+        />
+      )}
       {borderStyleMode === "beam" && (custom || !isMinimal) && (
         <span
           aria-hidden="true"
@@ -2523,6 +2542,7 @@ export function ProfileExperience({
           clipStartSec={music.clipStartSec ?? 0}
           clipLengthSec={music.clipLengthSec}
           surfaceOverride={isLyricsCard ? undefined : inlineMusicSurfaceOverride}
+          surfaceFx={isLyricsCard ? undefined : resolvedMusicStyle?.surfaceFx}
           allowInlineTilt
           entryAnimation={music.style ? resolvedMusicStyle?.entryAnimation : undefined}
           tiltEnabled={resolvedMusicStyle?.tiltEnabled ?? false}
@@ -2534,6 +2554,7 @@ export function ProfileExperience({
           secondaryAccent={appearance.secondaryAccent}
           autoPlaySignal={autoPlaySignal}
           contained={previewMode}
+          staticPreview={staticPreview}
           inline
           bare={isLyricsCard}
           lyricsVisibleLines={lyricsPlayerCfg?.lyricsVisibleLines}
@@ -3616,6 +3637,7 @@ export function ProfileExperience({
           clipStartSec={music.clipStartSec ?? 0}
           clipLengthSec={music.clipLengthSec}
           surfaceOverride={musicSurfaceOverride}
+          surfaceFx={resolvedMusicStyle?.surfaceFx}
           lyricsContainerHeight={canvas.musicHeight}
           lyricsVisibleLines={lyricsPlayerCfg?.lyricsVisibleLines}
           hideLyricsTime={lyricsPlayerCfg?.hideLyricsTime}
@@ -3643,6 +3665,7 @@ export function ProfileExperience({
           secondaryAccent={appearance.secondaryAccent}
           autoPlaySignal={autoPlaySignal}
           contained
+          staticPreview={staticPreview}
           inline
           audioReactive={Boolean(appearance.audioReactive)}
           beatTargetRef={beatContainerRef}
@@ -4098,7 +4121,7 @@ export function ProfileExperience({
     return stageNode;
   };
 
-  const mouseEffects = !cardOnly && (
+  const mouseEffects = !cardOnly && !staticPreview && (
     <MouseEffectsLayer
       mode={appearance.mouseEffect ?? "none"}
       color={appearance.mouseEffectColor || effectiveAccent}
@@ -4754,6 +4777,7 @@ export function ProfileExperience({
                 clipStartSec={music.clipStartSec ?? 0}
                 clipLengthSec={music.clipLengthSec}
                 surfaceOverride={musicSurfaceOverride}
+                surfaceFx={resolvedMusicStyle?.surfaceFx}
                 entryAnimation={music.style ? resolvedMusicStyle?.entryAnimation : undefined}
           tiltEnabled={resolvedMusicStyle?.tiltEnabled ?? false}
                 tiltStrength={resolvedMusicStyle?.tiltStrength ?? 5}
@@ -4764,6 +4788,7 @@ export function ProfileExperience({
                 secondaryAccent={appearance.secondaryAccent}
                 autoPlaySignal={autoPlaySignal}
                 contained={previewMode}
+                staticPreview={staticPreview}
                 audioReactive={Boolean(appearance.audioReactive)}
                 beatTargetRef={beatContainerRef}
                 presetContainerId={presetEdit ? "music" : undefined}
@@ -4809,7 +4834,7 @@ export function ProfileExperience({
               background={background}
               accentColor={effectiveAccent}
               secondaryAccent={appearance.secondaryAccent}
-              contained={mobileCanvasPreview}
+              contained
               videoUnmuted={!previewMode && entered && background.videoAudio && !videoMuted}
               videoVolume={videoVol}
               unmuteSignal={autoPlaySignal}
@@ -4817,7 +4842,7 @@ export function ProfileExperience({
             <ProfileShaderLayer
               shader={appearance.profileShader ?? "none"}
               accentColor={effectiveAccent}
-              contained={mobileCanvasPreview}
+              contained
             />
             <ProfileOverlayFx
               effect={appearance.overlayEffect ?? "none"}
@@ -4825,13 +4850,13 @@ export function ProfileExperience({
               accentColor={appearance.overlayColor || effectiveAccent}
               secondaryColor={appearance.overlaySecondaryColor || (appearance.overlayEffect === "grid" ? appearance.overlayColor || effectiveAccent : undefined)}
               gridSpacing={appearance.overlayGridSpacing}
-              contained={mobileCanvasPreview}
+              contained
             />
           </div>
         )}
         {mouseEffects}
         <div
-          className="origin-top-left"
+          className="relative z-10 origin-top-left"
           style={{
             width: stageScale < 1 ? stageWidth : "100%",
             height: `${Math.ceil(stageViewport.h / stageScale)}px`,

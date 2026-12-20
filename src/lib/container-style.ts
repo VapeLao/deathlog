@@ -15,6 +15,12 @@ export interface ResolvedContainerMedia {
   mediaDim: number;
 }
 
+export interface ResolvedContainerFx {
+  effect: NonNullable<ContainerStyle["surfaceFx"]>;
+  opacity: number;
+  sparkles: boolean;
+}
+
 export function hexToRgbTriplet(hex: string | undefined, fallback = "12, 13, 22"): string {
   const clean = (hex ?? "").replace("#", "").trim();
   const full =
@@ -47,6 +53,7 @@ export interface ResolvedContainerStyle {
   tiltStrength: number;
   radiusPx: number;
   media?: ResolvedContainerMedia;
+  surfaceFx?: ResolvedContainerFx;
 }
 
 function resolveEntryAnimation(
@@ -170,6 +177,17 @@ export function resolveContainerStyle(
         }
       : undefined;
 
+  const fxEffect = style.surfaceFx ?? "none";
+  const fxSparkles = Boolean(style.surfaceFxSparkles);
+  const surfaceFx: ResolvedContainerFx | undefined =
+    fxEffect !== "none" || fxSparkles
+      ? {
+          effect: fxEffect,
+          opacity: style.surfaceFxOpacity ?? 0.45,
+          sparkles: fxSparkles,
+        }
+      : undefined;
+
   return {
     surface,
     textColor: text,
@@ -186,6 +204,7 @@ export function resolveContainerStyle(
     tiltStrength,
     radiusPx: radius,
     media,
+    surfaceFx,
   };
 }
 
@@ -236,6 +255,9 @@ export function materializeContainerStyle(
   if (style.mediaOpacity !== undefined) out.mediaOpacity = style.mediaOpacity;
   if (style.mediaBlur !== undefined) out.mediaBlur = style.mediaBlur;
   if (style.mediaDim !== undefined) out.mediaDim = style.mediaDim;
+  if (style.surfaceFx !== undefined) out.surfaceFx = style.surfaceFx;
+  if (style.surfaceFxOpacity !== undefined) out.surfaceFxOpacity = style.surfaceFxOpacity;
+  if (style.surfaceFxSparkles !== undefined) out.surfaceFxSparkles = style.surfaceFxSparkles;
   const entryAnimation = resolveEntryAnimation(style, appearance, match);
   if (entryAnimation) out.entryAnimation = entryAnimation;
   return out;

@@ -22,6 +22,8 @@ import { parseLrc, splitPlainLyrics, synthesizeTimedLines, type LyricLine } from
 import { getProfileFontCss } from "@/lib/fonts";
 import { normalizeGlowColor } from "@/lib/glow-color";
 import { canvasTransformStyle } from "@/lib/canvas-transform";
+import type { ResolvedContainerFx } from "@/lib/container-style";
+import { CardSurfaceFx } from "@/components/profile/CardSurfaceFx";
 import {
   buildSoundCloudIframeSrc,
   loadSoundCloudWidgetApi,
@@ -41,6 +43,35 @@ export type DockPlaylist = Omit<MusicPlaylist, "tracks"> & { tracks: DockTrack[]
 
 const spotifyPreviewMemCache = new Map<string, string | null>();
 
+type CachedLyricsPayload = {
+  ok?: boolean;
+  found?: boolean;
+  syncedLyrics?: string | null;
+  plainLyrics?: string | null;
+  trackDuration?: number | null;
+};
+
+const lyricsResponseMemCache = new Map<string, Promise<CachedLyricsPayload | null>>();
+
+function fetchLyricsCached(query: string): Promise<CachedLyricsPayload | null> {
+  const existing = lyricsResponseMemCache.get(query);
+  if (existing) return existing;
+  const req = fetch(`/api/public/lyrics?${query}`)
+    .then((r) => (r.ok ? (r.json() as Promise<CachedLyricsPayload>) : null))
+    .then((data) => {
+      if (!data || !data.ok) {
+        lyricsResponseMemCache.delete(query);
+      }
+      return data;
+    })
+    .catch(() => {
+      lyricsResponseMemCache.delete(query);
+      return null;
+    });
+  lyricsResponseMemCache.set(query, req);
+  return req;
+}
+
 interface Props {
   playlists: DockPlaylist[];
   activePlaylistId: string;
@@ -49,6 +80,7 @@ interface Props {
   playerGap?: number;
   playerOpacity?: number;
   surfaceOverride?: React.CSSProperties;
+  surfaceFx?: ResolvedContainerFx;
   entryAnimation?: "fade" | "scale" | "slide-up" | "blur-in";
   startingVolumeMode?: MusicCfg["startingVolumeMode"];
   tiltEnabled?: boolean;
@@ -120,6 +152,8 @@ interface Props {
   presetContainerId?: string;
   presetContainerSelected?: boolean;
   presetOffset?: { x: number; y: number; width?: number; style?: { rotation?: number; scale?: number } };
+  /** Silent visual-only preview (skips mounting hidden audio/SoundCloud iframes). */
+  staticPreview?: boolean;
 }
 
 const WAVEFORM_BARS = [
@@ -405,6 +439,7 @@ export function MusicPlayerDock({
   playerGap = 16,
   playerOpacity = 0.78,
   surfaceOverride,
+  surfaceFx,
   entryAnimation,
   tiltEnabled = false,
   tiltStrength = 5,
@@ -468,6 +503,7 @@ export function MusicPlayerDock({
   presetContainerId,
   presetContainerSelected = false,
   presetOffset,
+  staticPreview = false,
 }: Props) {
   const activePlaylist = useMemo(() => {
     return playlists.find((p) => p.id === activePlaylistId) ?? playlists[0] ?? null;
@@ -531,7 +567,11 @@ export function MusicPlayerDock({
   const scPendingPlayRef = useRef(false);
   const scLoadedUrlRef = useRef("");
   const scInitialSrcRef = useRef("");
-  const scClockRef = useRef<{ time: number; perf: number } | null>(null);
+  const scClockRef = useRef<{ time: number; perf: number; advancing: boolean } | null>(null);
+  const scSeekGuardRef = useRef<{ target: number; until: number } | null>(null);
+  const scPendingSeekRef = useRef<number | null>(null);
+  const scDurationRetryRef = useRef(false);
+  const durationRef = useRef(0);
   const scClipStartRef = useRef(0);
   const scClipEndRef = useRef(25);
   const analyserRef = useRef<AnalyserNode | null>(null);
@@ -539,6 +579,7 @@ export function MusicPlayerDock({
   const sourceAttachedRef = useRef(false);
   const pendingPlayRef = useRef(false);
   const handleEndedRef = useRef<() => void>(() => {});
+  durationRef.current = duration;
 
   const currentTrack = displayTracks[trackIndex] ?? displayTracks[0] ?? null;
   const spotifyUrl = (currentTrack?.spotifyUrl || "").trim();
@@ -549,7 +590,7 @@ export function MusicPlayerDock({
 
   useEffect(() => {
     const directAudio = (currentTrack?.audioUrl || "").trim();
-    if (directAudio || !spotifyUrl) {
+    if (staticPreview || directAudio || !spotifyUrl) {
       setResolvedSpotifyPreview(null);
       return;
     }
@@ -620,7 +661,12 @@ export function MusicPlayerDock({
   const playBtnText = getContrastText(playBtnBg);
   const barColor =
     !coverArtMode && isHexColor(progressBarColor) ? progressBarColor.trim() : playerAccent;
-  const effectiveDuration = duration > 0 ? duration : DEFAULT_DURATION;
+  const effectiveDuration =
+    duration > 0
+      ? duration
+      : lyricData.trackDuration && lyricData.trackDuration > 0
+        ? lyricData.trackDuration
+        : DEFAULT_DURATION;
   // Clip window: applies to single non-Spotify tracks only.
   // No 25s cap — plays the full song when clipLengthSec is unset, or the user's chosen range.
   const isPlaylistMode = displayTracks.length > 1;
@@ -670,7 +716,7 @@ export function MusicPlayerDock({
     (typeof window !== "undefined" &&
       audioUrlTrimmed.length > 0 &&
       audioUrlTrimmed.startsWith(window.location.origin));
-  const lyricDurationSec = !isSpotifyTrack && duration > 35 ? Math.round(duration) : 0;
+  const lyricDurationSec = !isSpotifyTrack && duration > 15 ? Math.round(duration) : 0;
 
   const activeLyricKey = `${(currentTrack?.title || "").trim().toLowerCase()}|${(currentTrack?.artist || "").trim().toLowerCase()}`;
   const activeLyricFetchKey = `${activeLyricKey}|${lyricDurationSec}`;
@@ -687,49 +733,36 @@ export function MusicPlayerDock({
     const key = `${title.toLowerCase()}|${artist.toLowerCase()}`;
     const fetchKey = `${key}|${lyricDurationSec}`;
     if (lyricData.fetchKey === fetchKey) return;
-    const controller = new AbortController();
     let cancelled = false;
     const params = new URLSearchParams({ title });
     if (artist) params.set("artist", artist);
     if (lyricDurationSec > 0) params.set("duration", String(lyricDurationSec));
-    fetch(`/api/public/lyrics?${params.toString()}`, { signal: controller.signal })
-      .then((r) => (r.ok ? r.json() : null))
-      .then(
-        (
-          data: {
-            ok?: boolean;
-            found?: boolean;
-            syncedLyrics?: string | null;
-            plainLyrics?: string | null;
-            trackDuration?: number | null;
-          } | null
-        ) => {
-          if (cancelled) return;
-          if (!data || !data.ok) {
-            // Transient API / rate-limit failure: don't lock this fetchKey permanently
-            setLyricData({ key, fetchKey: "", synced: [], plain: [], trackDuration: null });
-            return;
-          }
-          if (data.found) {
-            const synced = data.syncedLyrics ? parseLrc(data.syncedLyrics) : [];
-            const plain =
-              synced.length === 0 && data.plainLyrics ? splitPlainLyrics(data.plainLyrics) : [];
-            const trackDuration =
-              typeof data.trackDuration === "number" && Number.isFinite(data.trackDuration) && data.trackDuration > 0
-                ? data.trackDuration
-                : null;
-            setLyricData({ key, fetchKey, synced, plain, trackDuration });
-          } else {
-            setLyricData({ key, fetchKey, synced: [], plain: [], trackDuration: null });
-          }
+    fetchLyricsCached(params.toString())
+      .then((data) => {
+        if (cancelled) return;
+        if (!data || !data.ok) {
+          // Transient API / rate-limit failure: don't lock this fetchKey permanently
+          setLyricData({ key, fetchKey: "", synced: [], plain: [], trackDuration: null });
+          return;
         }
-      )
+        if (data.found) {
+          const synced = data.syncedLyrics ? parseLrc(data.syncedLyrics) : [];
+          const plain =
+            synced.length === 0 && data.plainLyrics ? splitPlainLyrics(data.plainLyrics) : [];
+          const trackDuration =
+            typeof data.trackDuration === "number" && Number.isFinite(data.trackDuration) && data.trackDuration > 0
+              ? data.trackDuration
+              : null;
+          setLyricData({ key, fetchKey, synced, plain, trackDuration });
+        } else {
+          setLyricData({ key, fetchKey, synced: [], plain: [], trackDuration: null });
+        }
+      })
       .catch(() => {
         if (!cancelled) setLyricData({ key, fetchKey: "", synced: [], plain: [], trackDuration: null });
       });
     return () => {
       cancelled = true;
-      controller.abort();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentTrack?.title, currentTrack?.artist, lyricDurationSec, lyricData.fetchKey, isSpotifyTrack]);
@@ -787,8 +820,11 @@ export function MusicPlayerDock({
   useEffect(() => {
     const start = resolveClipStart(requestedClipStart, safeClipLength, duration);
     setCurrentTime(start);
+    scClockRef.current = null;
     if (isSoundCloud && scWidgetRef.current && scReadyRef.current) {
       try {
+        scSeekGuardRef.current = { target: start, until: performance.now() + 450 };
+        scPendingSeekRef.current = start > 0 ? start : null;
         scWidgetRef.current.seekTo(Math.round(start * 1000));
       } catch {
         // ignore
@@ -836,35 +872,61 @@ export function MusicPlayerDock({
   // Bind official SoundCloud Widget API once per mounted iframe, and reuse it via widget.load()
   // across track switches so switching SoundCloud tracks doesn't reboot the entire iframe bundle.
   useEffect(() => {
-    if (!isSoundCloud || !soundcloudUrl) {
+    if (staticPreview || !isSoundCloud || !soundcloudUrl) {
       scWidgetRef.current = null;
       scReadyRef.current = false;
       scPendingPlayRef.current = false;
       scLoadedUrlRef.current = "";
       scInitialSrcRef.current = "";
       scClockRef.current = null;
+      scSeekGuardRef.current = null;
+      scPendingSeekRef.current = null;
+      scDurationRetryRef.current = false;
       return;
     }
 
-    // If the widget is already mounted and ready, load the new track in-place without recreating the iframe.
-    if (scWidgetRef.current && scReadyRef.current && scLoadedUrlRef.current && scLoadedUrlRef.current !== soundcloudUrl) {
+    // If the widget is already mounted, load the new track in-place without recreating the iframe.
+    if (scWidgetRef.current && scLoadedUrlRef.current && scLoadedUrlRef.current !== soundcloudUrl) {
       const shouldAuto = Boolean(scPendingPlayRef.current || pendingPlayRef.current || playing);
       scLoadedUrlRef.current = soundcloudUrl;
+      scReadyRef.current = false;
       scClockRef.current = null;
+      scSeekGuardRef.current = null;
+      scPendingSeekRef.current = requestedClipStart > 0 ? requestedClipStart : null;
+      scDurationRetryRef.current = false;
+      setDuration(0);
+      setCurrentTime(requestedClipStart > 0 ? requestedClipStart : 0);
       const widget = scWidgetRef.current;
       widget.load(soundcloudUrl, {
         auto_play: shouldAuto,
-        callback: undefined,
-      });
-      widget.setVolume(Math.round(getEffectiveVolume() * 100));
-      if (shouldAuto) {
-        scPendingPlayRef.current = false;
-        pendingPlayRef.current = false;
-        widget.play();
-      }
-      widget.getDuration((ms) => {
-        const loadedDur = Number.isFinite(ms) && ms > 0 ? ms / 1000 : 0;
-        if (loadedDur > 0) setDuration(loadedDur);
+        callback: () => {
+          scReadyRef.current = true;
+          widget.setVolume(Math.round(getEffectiveVolume() * 100));
+          if (requestedClipStart > 0) {
+            scPendingSeekRef.current = requestedClipStart;
+            scSeekGuardRef.current = { target: requestedClipStart, until: performance.now() + 500 };
+            widget.seekTo(Math.round(requestedClipStart * 1000));
+            setCurrentTime(requestedClipStart);
+          }
+          if (shouldAuto || scPendingPlayRef.current) {
+            scPendingPlayRef.current = false;
+            pendingPlayRef.current = false;
+            widget.play();
+          }
+          widget.getDuration((ms) => {
+            const loadedDur = Number.isFinite(ms) && ms > 0 ? ms / 1000 : 0;
+            if (loadedDur > 0) {
+              setDuration(loadedDur);
+              const start = resolveClipStart(requestedClipStart, safeClipLength, loadedDur);
+              if (start > 0 && Math.abs(start - requestedClipStart) > 0.25) {
+                scPendingSeekRef.current = start;
+                scSeekGuardRef.current = { target: start, until: performance.now() + 500 };
+                setCurrentTime(start);
+                widget.seekTo(Math.round(start * 1000));
+              }
+            }
+          });
+        },
       });
       return;
     }
@@ -874,6 +936,7 @@ export function MusicPlayerDock({
     let cancelled = false;
     scReadyRef.current = false;
     scLoadedUrlRef.current = soundcloudUrl;
+    scDurationRetryRef.current = false;
 
     loadSoundCloudWidgetApi().then((Widget) => {
       if (cancelled || !Widget || !scIframeRef.current) return;
@@ -886,6 +949,8 @@ export function MusicPlayerDock({
         widget.setVolume(Math.round(getEffectiveVolume() * 100));
         // Never block play() waiting for getDuration() roundtrip — start audio immediately!
         if (requestedClipStart > 0) {
+          scPendingSeekRef.current = requestedClipStart;
+          scSeekGuardRef.current = { target: requestedClipStart, until: performance.now() + 500 };
           widget.seekTo(Math.round(requestedClipStart * 1000));
           setCurrentTime(requestedClipStart);
         }
@@ -899,6 +964,8 @@ export function MusicPlayerDock({
           if (loadedDur > 0) setDuration(loadedDur);
           const start = resolveClipStart(requestedClipStart, safeClipLength, loadedDur);
           if (start > 0 && Math.abs(start - requestedClipStart) > 0.25) {
+            scPendingSeekRef.current = start;
+            scSeekGuardRef.current = { target: start, until: performance.now() + 500 };
             setCurrentTime(start);
             widget.seekTo(Math.round(start * 1000));
           }
@@ -908,8 +975,64 @@ export function MusicPlayerDock({
       widget.bind(Widget.Events.PLAY_PROGRESS, (ev) => {
         if (cancelled || !ev || typeof ev.currentPosition !== "number") return;
         const t = ev.currentPosition / 1000;
-        scClockRef.current = { time: t, perf: performance.now() };
+        const now = performance.now();
+
+        // If a clipStart/seek was requested before streaming started and SoundCloud began at 0,
+        // re-issue seekTo once playback is actually flowing so audio and lyrics stay aligned.
+        const pendingSeek = scPendingSeekRef.current;
+        if (pendingSeek !== null) {
+          if (Math.abs(t - pendingSeek) <= 1.2) {
+            scPendingSeekRef.current = null;
+          } else if (t < 1.5 && pendingSeek > 1.5) {
+            scPendingSeekRef.current = null;
+            scSeekGuardRef.current = { target: pendingSeek, until: now + 500 };
+            scClockRef.current = null;
+            widget.seekTo(Math.round(pendingSeek * 1000));
+            setCurrentTime(pendingSeek);
+            return;
+          } else {
+            scPendingSeekRef.current = null;
+          }
+        }
+
+        // Ignore stale in-flight PLAY_PROGRESS packets immediately after a manual seek
+        const guard = scSeekGuardRef.current;
+        if (guard) {
+          if (now < guard.until && Math.abs(t - guard.target) > 1.2) {
+            return;
+          }
+          if (Math.abs(t - guard.target) <= 1.2 || now >= guard.until) {
+            scSeekGuardRef.current = null;
+          }
+        }
+
+        // Recover exact track duration if READY getDuration() returned 0 before stream initialized
+        if (durationRef.current <= 0) {
+          if (!scDurationRetryRef.current) {
+            scDurationRetryRef.current = true;
+            widget.getDuration((ms) => {
+              if (cancelled) return;
+              const loadedDur = Number.isFinite(ms) && ms > 0 ? ms / 1000 : 0;
+              if (loadedDur > 0) setDuration(loadedDur);
+            });
+          }
+          if (
+            typeof ev.relativePosition === "number" &&
+            ev.relativePosition > 0.015 &&
+            ev.currentPosition > 500
+          ) {
+            const estDur = t / ev.relativePosition;
+            if (Number.isFinite(estDur) && estDur > 15 && estDur < 3600) {
+              setDuration(estDur);
+            }
+          }
+        }
+
+        const prev = scClockRef.current;
+        const advancing = prev !== null && t > prev.time + 0.005 && t - prev.time < 2.5;
+        scClockRef.current = { time: t, perf: now, advancing };
         if (t >= scClipEndRef.current - 0.05) {
+          scClockRef.current = null;
           widget.pause();
           setCurrentTime(scClipEndRef.current);
           handleEndedRef.current();
@@ -918,8 +1041,40 @@ export function MusicPlayerDock({
         setCurrentTime(t);
       });
 
+      widget.bind(Widget.Events.SEEK, (ev) => {
+        if (cancelled) return;
+        scClockRef.current = null;
+        if (ev && typeof ev.currentPosition === "number") {
+          const t = ev.currentPosition / 1000;
+          scSeekGuardRef.current = null;
+          setCurrentTime(t);
+        }
+      });
+
       widget.bind(Widget.Events.PLAY, () => {
-        if (!cancelled) setPlaying(true);
+        if (cancelled) return;
+        setPlaying(true);
+        const pendingSeek = scPendingSeekRef.current;
+        if (pendingSeek !== null && pendingSeek > 0) {
+          scSeekGuardRef.current = { target: pendingSeek, until: performance.now() + 500 };
+          scClockRef.current = null;
+          widget.seekTo(Math.round(pendingSeek * 1000));
+          setCurrentTime(pendingSeek);
+        } else {
+          widget.getPosition((ms) => {
+            if (cancelled || !Number.isFinite(ms) || ms < 0) return;
+            const posSec = ms / 1000;
+            scClockRef.current = { time: posSec, perf: performance.now(), advancing: false };
+            setCurrentTime(posSec);
+          });
+        }
+        if (durationRef.current <= 0) {
+          widget.getDuration((ms) => {
+            if (cancelled) return;
+            const loadedDur = Number.isFinite(ms) && ms > 0 ? ms / 1000 : 0;
+            if (loadedDur > 0) setDuration(loadedDur);
+          });
+        }
       });
 
       widget.bind(Widget.Events.PAUSE, () => {
@@ -932,6 +1087,7 @@ export function MusicPlayerDock({
       widget.bind(Widget.Events.FINISH, () => {
         if (!cancelled) {
           scClockRef.current = null;
+          scSeekGuardRef.current = null;
           handleEndedRef.current();
         }
       });
@@ -950,6 +1106,7 @@ export function MusicPlayerDock({
             w.unbind(SC_WIDGET_EVENTS.PLAY);
             w.unbind(SC_WIDGET_EVENTS.PAUSE);
             w.unbind(SC_WIDGET_EVENTS.FINISH);
+            w.unbind(SC_WIDGET_EVENTS.SEEK);
           } catch {
             // ignore
           }
@@ -973,6 +1130,7 @@ export function MusicPlayerDock({
           w.unbind(SC_WIDGET_EVENTS.PLAY);
           w.unbind(SC_WIDGET_EVENTS.PAUSE);
           w.unbind(SC_WIDGET_EVENTS.FINISH);
+          w.unbind(SC_WIDGET_EVENTS.SEEK);
         } catch {
           // ignore
         }
@@ -982,23 +1140,32 @@ export function MusicPlayerDock({
     };
   }, []);
 
-  // Smooth 60fps clock interpolation for SoundCloud between widget PLAY_PROGRESS ticks (~250ms)
-  // so synced lyrics and playback scrubber track smoothly without stepping.
+  // Smooth 60fps clock interpolation for SoundCloud between widget PLAY_PROGRESS ticks (~250ms).
+  // Strictly capped at <= 0.30s past the last advancing tick so buffering/stalls never push lyrics ahead of audio.
   useEffect(() => {
     if (!playing || !isSoundCloud) return;
     let raf = 0;
+    const MAX_EXTRAPOLATE_SEC = 0.30;
     const step = () => {
       const anchor = scClockRef.current;
-      if (anchor) {
-        const interpolated = anchor.time + (performance.now() - anchor.perf) / 1000;
+      if (anchor && anchor.advancing && !scSeekGuardRef.current) {
+        const elapsed = Math.max(0, (performance.now() - anchor.perf) / 1000);
+        const interpolated = anchor.time + Math.min(MAX_EXTRAPOLATE_SEC, elapsed);
         if (interpolated < scClipEndRef.current) {
           setCurrentTime(interpolated);
         }
       }
       raf = requestAnimationFrame(step);
     };
+    const onVis = () => {
+      if (document.hidden) scClockRef.current = null;
+    };
+    document.addEventListener("visibilitychange", onVis);
     raf = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(raf);
+    return () => {
+      cancelAnimationFrame(raf);
+      document.removeEventListener("visibilitychange", onVis);
+    };
   }, [playing, isSoundCloud]);
 
   const ensureAnalyser = () => {
@@ -1029,10 +1196,15 @@ export function MusicPlayerDock({
     if (autoPlaySignal <= 0 || !hasAudio || contained) return;
     if (isSoundCloud) {
       const start = resolveClipStart(requestedClipStart, safeClipLength, duration);
+      scClockRef.current = null;
+      scPendingSeekRef.current = start > 0 ? start : null;
       setCurrentTime(start);
       if (scWidgetRef.current && scReadyRef.current) {
         scWidgetRef.current.setVolume(Math.round(getEffectiveVolume() * 100));
-        if (start > 0) scWidgetRef.current.seekTo(Math.round(start * 1000));
+        if (start > 0) {
+          scSeekGuardRef.current = { target: start, until: performance.now() + 500 };
+          scWidgetRef.current.seekTo(Math.round(start * 1000));
+        }
         scWidgetRef.current.play();
         setPlaying(true);
       } else {
@@ -1142,13 +1314,17 @@ export function MusicPlayerDock({
     if (isSoundCloud) {
       if (playing) {
         scPendingPlayRef.current = false;
+        scClockRef.current = null;
         scWidgetRef.current?.pause();
         setPlaying(false);
       } else {
         const needsSeek = currentTime < clipStart || currentTime >= clipEnd - 0.05;
+        scClockRef.current = null;
         if (scWidgetRef.current && scReadyRef.current) {
           scWidgetRef.current.setVolume(Math.round(getEffectiveVolume() * 100));
           if (needsSeek) {
+            scPendingSeekRef.current = clipStart;
+            scSeekGuardRef.current = { target: clipStart, until: performance.now() + 500 };
             scWidgetRef.current.seekTo(Math.round(clipStart * 1000));
             setCurrentTime(clipStart);
           }
@@ -1156,6 +1332,7 @@ export function MusicPlayerDock({
           setPlaying(true);
         } else {
           scPendingPlayRef.current = true;
+          if (needsSeek && clipStart > 0) scPendingSeekRef.current = clipStart;
           // Send proactive play command in case iframe is already accepting messages
           scWidgetRef.current?.setVolume(Math.round(getEffectiveVolume() * 100));
           scWidgetRef.current?.play();
@@ -1310,8 +1487,11 @@ export function MusicPlayerDock({
 
   const handleNext = () => {
     if (displayTracks.length <= 1) {
+      scClockRef.current = null;
       setCurrentTime(clipStart);
       if (isSoundCloud && scWidgetRef.current && scReadyRef.current) {
+        scPendingSeekRef.current = clipStart;
+        scSeekGuardRef.current = { target: clipStart, until: performance.now() + 500 };
         scWidgetRef.current.seekTo(Math.round(clipStart * 1000));
         if (playing) scWidgetRef.current.play();
         return;
@@ -1340,8 +1520,11 @@ export function MusicPlayerDock({
 
   const handlePrev = () => {
     if (currentTime - clipStart > 3) {
+      scClockRef.current = null;
       setCurrentTime(clipStart);
       if (isSoundCloud && scWidgetRef.current && scReadyRef.current) {
+        scPendingSeekRef.current = clipStart;
+        scSeekGuardRef.current = { target: clipStart, until: performance.now() + 500 };
         scWidgetRef.current.seekTo(Math.round(clipStart * 1000));
         return;
       }
@@ -1359,8 +1542,11 @@ export function MusicPlayerDock({
 
   const handleEnded = () => {
     if (repeat === "one") {
+      scClockRef.current = null;
       setCurrentTime(clipStart);
       if (isSoundCloud && scWidgetRef.current && scReadyRef.current) {
+        scPendingSeekRef.current = clipStart;
+        scSeekGuardRef.current = { target: clipStart, until: performance.now() + 500 };
         scWidgetRef.current.seekTo(Math.round(clipStart * 1000));
         scWidgetRef.current.play();
         return;
@@ -1379,6 +1565,7 @@ export function MusicPlayerDock({
       return;
     }
     if (repeat === "off" && !shuffle && trackIndex === displayTracks.length - 1) {
+      scClockRef.current = null;
       setPlaying(false);
       if (!hasPlayableAudio) setCurrentTime(clipEnd);
       return;
@@ -1390,8 +1577,11 @@ export function MusicPlayerDock({
   const seekTo = (pct: number) => {
     const safePct = Math.max(0, Math.min(1, pct));
     const target = clipStart + safePct * clipDuration;
+    scClockRef.current = null;
     setCurrentTime(target);
     if (isSoundCloud && scWidgetRef.current && scReadyRef.current) {
+      scPendingSeekRef.current = target;
+      scSeekGuardRef.current = { target, until: performance.now() + 500 };
       scWidgetRef.current.seekTo(Math.round(target * 1000));
       return;
     }
@@ -1448,32 +1638,45 @@ export function MusicPlayerDock({
   const surfaceClass = `${surfaceOverride ? "dl-music-surface" : "dl-music-shadow"}${hasExplicitGlow ? " dl-has-glow" : ""}`;
 
   const renderCoverBackdrop = () => {
-    if (!coverArtMode) return null;
-    return currentTrack?.coverUrl ? (
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-0 -z-10 overflow-hidden rounded-[inherit]"
-        // Inline `margin: 0` counters Tailwind v4 `space-y-*` on parent stacks (waveform/vinyl),
-        // which otherwise applies margin-bottom to this sibling and shrinks the backdrop at the bottom.
-        style={{ margin: 0 }}
-      >
-        <img
-          src={currentTrack.coverUrl}
-          alt=""
-          className="absolute inset-0 w-full h-full object-cover scale-150 blur-2xl opacity-60"
-        />
-        <div className="absolute inset-0 bg-black/40" />
-      </div>
-    ) : (
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-0 -z-10 overflow-hidden rounded-[inherit]"
-        style={{
-          margin: 0,
-          backgroundColor: "rgba(10, 10, 14, 0.55)",
-          backgroundImage: `radial-gradient(circle at 20% 25%, ${playerAccent}55 0%, transparent 65%)`,
-        }}
+    const fxNode = surfaceFx ? (
+      <CardSurfaceFx
+        effect={surfaceFx.effect}
+        opacity={surfaceFx.opacity}
+        sparkles={surfaceFx.sparkles}
+        className="-z-10"
       />
+    ) : null;
+    if (!coverArtMode) return fxNode;
+    return (
+      <>
+        {currentTrack?.coverUrl ? (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 -z-10 overflow-hidden rounded-[inherit]"
+            // Inline `margin: 0` counters Tailwind v4 `space-y-*` on parent stacks (waveform/vinyl),
+            // which otherwise applies margin-bottom to this sibling and shrinks the backdrop at the bottom.
+            style={{ margin: 0 }}
+          >
+            <img
+              src={currentTrack.coverUrl}
+              alt=""
+              className="absolute inset-0 w-full h-full object-cover scale-150 blur-2xl opacity-60"
+            />
+            <div className="absolute inset-0 bg-black/40" />
+          </div>
+        ) : (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 -z-10 overflow-hidden rounded-[inherit]"
+            style={{
+              margin: 0,
+              backgroundColor: "rgba(10, 10, 14, 0.55)",
+              backgroundImage: `radial-gradient(circle at 20% 25%, ${playerAccent}55 0%, transparent 65%)`,
+            }}
+          />
+        )}
+        {fxNode}
+      </>
     );
   };
 
@@ -1503,10 +1706,10 @@ export function MusicPlayerDock({
     analyserRef.current = null;
   }, [isSameOriginAudio]);
 
-  if (isSoundCloud && soundcloudUrl && !scInitialSrcRef.current) {
+  if (!staticPreview && isSoundCloud && soundcloudUrl && !scInitialSrcRef.current) {
     scInitialSrcRef.current = buildSoundCloudIframeSrc(soundcloudUrl);
   }
-  const audioEl = isSoundCloud ? (
+  const audioEl = staticPreview ? null : isSoundCloud ? (
     <iframe
       key="sc-widget"
       ref={scIframeRef}
@@ -2051,7 +2254,7 @@ export function MusicPlayerDock({
     let activeLineIdx = -1;
     if (lyricsAvailable) {
       for (let i = 0; i < syncedLines.length; i += 1) {
-        if (syncedLines[i].time <= lyricTime + 0.08) activeLineIdx = i;
+        if (syncedLines[i].time <= lyricTime + 0.1) activeLineIdx = i;
         else break;
       }
     }

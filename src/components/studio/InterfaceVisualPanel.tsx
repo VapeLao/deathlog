@@ -1,5 +1,10 @@
 "use client";
 
+import {
+  CARD_SURFACE_FX_OPTIONS,
+  type CardSurfaceFxId,
+} from "@/components/profile/CardSurfaceFx";
+
 import { useEffect, useState } from "react";
 import {
   Eye,
@@ -1033,6 +1038,53 @@ export function InterfaceVisualPanel({
                         />
                       </div>
                     </>
+                  )}
+                </div>
+
+                <div className="space-y-3 rounded-xl border border-white/[0.07] bg-white/[0.02] p-3">
+                  <div>
+                    <div className="text-xs font-medium text-white">Card effect</div>
+                    <p className="mt-0.5 text-[11px] leading-snug text-zinc-500">
+                      Animated overlay rendered inside the card behind your content.
+                    </p>
+                  </div>
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {CARD_SURFACE_FX_OPTIONS.map((fx) => {
+                      const active = ((cardSurface?.surfaceFx ?? "none") as CardSurfaceFxId) === fx.id;
+                      return (
+                        <button
+                          key={fx.id}
+                          type="button"
+                          onClick={() => updateCardSurface({ surfaceFx: fx.id })}
+                          className={`rounded-lg border px-2 py-1.5 text-[11px] font-medium transition cursor-pointer ${
+                            active
+                              ? "border-white bg-white text-black font-semibold"
+                              : "border-white/[0.08] bg-white/[0.03] text-zinc-300 hover:text-white hover:border-white/20"
+                          }`}
+                        >
+                          {fx.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <ToggleRow
+                    compact
+                    label="Sparkles overlay"
+                    checked={Boolean(cardSurface?.surfaceFxSparkles)}
+                    onChange={(v) => updateCardSurface({ surfaceFxSparkles: v })}
+                  />
+                  {((cardSurface?.surfaceFx && cardSurface.surfaceFx !== "none") ||
+                    cardSurface?.surfaceFxSparkles) && (
+                    <SliderRow
+                      compact
+                      label="Effect opacity"
+                      value={Math.round((cardSurface?.surfaceFxOpacity ?? 0.45) * 100)}
+                      min={10}
+                      max={100}
+                      step={5}
+                      display={`${Math.round((cardSurface?.surfaceFxOpacity ?? 0.45) * 100)}%`}
+                      onChange={(v) => updateCardSurface({ surfaceFxOpacity: v / 100 })}
+                    />
                   )}
                 </div>
 

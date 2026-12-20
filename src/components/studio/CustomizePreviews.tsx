@@ -310,6 +310,7 @@ export function MusicPlayerStyleGrid({
   hasPlaylist = true,
   showTrackNav = false,
   compact = false,
+  lockedByLyricsCard = false,
 }: {
   value: ProfileConfig["music"]["playerStyle"];
   onChange: (next: ProfileConfig["music"]["playerStyle"]) => void;
@@ -324,6 +325,7 @@ export function MusicPlayerStyleGrid({
   hasPlaylist?: boolean;
   showTrackNav?: boolean;
   compact?: boolean;
+  lockedByLyricsCard?: boolean;
 }) {
   const playBg =
     playButtonColor && /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(playButtonColor.trim())
@@ -360,7 +362,7 @@ export function MusicPlayerStyleGrid({
 
   const [lyricsAvailable, setLyricsAvailable] = useState<boolean | null>(null);
   useEffect(() => {
-    if (!lyricCandidatesKey) {
+    if (!lyricCandidatesKey || lockedByLyricsCard) {
       setLyricsAvailable(false);
       return;
     }
@@ -406,7 +408,7 @@ export function MusicPlayerStyleGrid({
     return () => {
       cancelled = true;
     };
-  }, [lyricCandidatesKey]);
+  }, [lyricCandidatesKey, lockedByLyricsCard]);
 
   const renderThumb = (cls: string) =>
     sampleCover ? (
@@ -423,12 +425,12 @@ export function MusicPlayerStyleGrid({
       }
     >
       {MUSIC_PLAYER_STYLES.map((style) => {
-        const active = value === style.id;
-        const spotifyLyricsLocked = style.id === "lyrics" && spotifyBlocksLyrics;
-        const lyricsLocked = style.id === "lyrics" && (spotifyLyricsLocked || lyricsAvailable === false);
-        const playlistLocked = style.id === "dock" && !hasPlaylist;
-        const premiumLocked = Boolean(style.premium && !hasPremium);
-        const locked = premiumLocked || lyricsLocked || playlistLocked;
+        const active = !lockedByLyricsCard && value === style.id;
+        const spotifyLyricsLocked = !lockedByLyricsCard && style.id === "lyrics" && spotifyBlocksLyrics;
+        const lyricsLocked = !lockedByLyricsCard && style.id === "lyrics" && (spotifyLyricsLocked || lyricsAvailable === false);
+        const playlistLocked = !lockedByLyricsCard && style.id === "dock" && !hasPlaylist;
+        const premiumLocked = !lockedByLyricsCard && Boolean(style.premium && !hasPremium);
+        const locked = lockedByLyricsCard || premiumLocked || lyricsLocked || playlistLocked;
         const card = (
           <button
             type="button"
@@ -437,22 +439,24 @@ export function MusicPlayerStyleGrid({
             data-locked={locked ? "true" : undefined}
             aria-pressed={active}
             title={
-              premiumLocked
-                ? "Premium player style"
-                : playlistLocked
-                  ? "Playlist Player needs a playlist with at least 2 tracks — add tracks in /music first"
-                  : spotifyLyricsLocked
-                    ? "Lyrics Player is not available for Spotify links — upload audio or use SoundCloud"
-                    : lyricsLocked
-                      ? "No lyrics available for this track"
-                      : undefined
+              lockedByLyricsCard
+                ? "Locked while Lyrics Card is active in /custom"
+                : premiumLocked
+                  ? "Premium player style"
+                  : playlistLocked
+                    ? "Playlist Player needs a playlist with at least 2 tracks — add tracks in /music first"
+                    : spotifyLyricsLocked
+                      ? "Lyrics Player is not available for Spotify links — upload audio or use SoundCloud"
+                      : lyricsLocked
+                        ? "No lyrics available for this track"
+                        : undefined
             }
             onClick={() => !locked && onChange(style.id)}
             className={`dl-style-tile group relative w-full h-full text-left transition flex flex-col overflow-hidden ${
               compact ? "rounded-xl p-3" : "rounded-2xl p-4"
             } ${
               locked && !premiumLocked
-                ? "dl-studio-subcard opacity-65 cursor-not-allowed"
+                ? "dl-studio-subcard opacity-55 cursor-not-allowed"
                 : active
                   ? "dl-studio-subcard !border-white/60 bg-white/[0.06] shadow-[inset_0_1px_0_rgba(255,255,255,0.14)] cursor-pointer"
                   : "dl-studio-subcard hover:border-white/30 hover:bg-white/[0.04] cursor-pointer"
@@ -461,17 +465,17 @@ export function MusicPlayerStyleGrid({
             <div className={`flex items-center justify-between gap-1.5 ${compact ? "mb-2 min-h-[16px]" : "mb-3 min-h-[20px]"}`}>
               <span
                 className={`${compact ? "text-xs" : "text-sm"} font-medium truncate ${
-                  active ? "text-white" : "text-zinc-200"
+                  active ? "text-white" : lockedByLyricsCard ? "text-zinc-400" : "text-zinc-200"
                 }`}
               >
                 {style.label}
-                {!premiumLocked && spotifyLyricsLocked && (
+                {!lockedByLyricsCard && !premiumLocked && spotifyLyricsLocked && (
                   <span className="ml-1.5 text-[10.5px] font-normal text-zinc-500">No Spotify</span>
                 )}
-                {!premiumLocked && !spotifyLyricsLocked && lyricsLocked && (
+                {!lockedByLyricsCard && !premiumLocked && !spotifyLyricsLocked && lyricsLocked && (
                   <span className="ml-1.5 text-[10.5px] font-normal text-zinc-500">No lyrics</span>
                 )}
-                {!premiumLocked && playlistLocked && (
+                {!lockedByLyricsCard && !premiumLocked && playlistLocked && (
                   <span className="ml-1.5 text-[10.5px] font-normal text-zinc-500">No playlist</span>
                 )}
               </span>

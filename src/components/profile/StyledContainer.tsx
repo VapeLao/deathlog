@@ -5,6 +5,7 @@ import type { ContainerStyle, ProfileConfig } from "@/lib/types";
 import { resolveContainerStyle } from "@/lib/container-style";
 import { ProfileFontLoader } from "@/components/studio/FontPicker";
 import { SocialSurfaceBeam, SocialSurfaceMedia } from "./SocialSurfaceMedia";
+import { CardSurfaceFx } from "./CardSurfaceFx";
 
 type Appearance = ProfileConfig["appearance"];
 
@@ -71,6 +72,8 @@ export function StyledContainer({
     return <div className={className}>{children}</div>;
   }
 
+  const hasLayer = Boolean(resolved.media || resolved.surfaceFx);
+
   return (
     <div
       {...tilt.handlers}
@@ -81,10 +84,10 @@ export function StyledContainer({
       style={
         {
           ...resolved.surface,
-          ...(resolved.media || resolved.borderStyle === "beam"
+          ...(hasLayer || resolved.borderStyle === "beam"
             ? { position: "relative" as const }
             : {}),
-          ...(resolved.media ? { isolation: "isolate" as const } : {}),
+          ...(hasLayer ? { isolation: "isolate" as const } : {}),
           ...(resolved.borderStyle === "beam" ? { border: "none" } : {}),
           transform: tilt.transform,
           transition:
@@ -100,6 +103,14 @@ export function StyledContainer({
         <SocialSurfaceMedia
           surface={resolved.media}
           className="dl-container-media-layer"
+          style={{ zIndex: -2 }}
+        />
+      ) : null}
+      {resolved.surfaceFx ? (
+        <CardSurfaceFx
+          effect={resolved.surfaceFx.effect}
+          opacity={resolved.surfaceFx.opacity}
+          sparkles={resolved.surfaceFx.sparkles}
           style={{ zIndex: -1 }}
         />
       ) : null}

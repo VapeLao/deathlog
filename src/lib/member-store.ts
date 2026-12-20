@@ -228,6 +228,161 @@ export async function getPublicPlatformStats(): Promise<PublicPlatformStats> {
   };
 }
 
+export interface ShowcaseProfileItem {
+  slug: string;
+  displayName: string;
+  layout: string;
+  surfaceFx: "none" | "stars" | "shooting" | "rain" | "lightning" | "glitch" | "retro";
+  views: number;
+  uid?: number;
+  discordVerified?: boolean;
+  allowManualStatusDot?: boolean;
+  config: ProfileConfig;
+  isReal: boolean;
+}
+
+function sanitizeShowcaseConfig(cfg: ProfileConfig): ProfileConfig {
+  return {
+    ...cfg,
+    designBaseline: undefined,
+    designPresentations: undefined,
+    intro: {
+      ...cfg.intro,
+      enabled: false,
+    },
+    background: {
+      ...cfg.background,
+      type: cfg.background.type === "video" ? "color" : cfg.background.type,
+      mediaUrl: cfg.background.type === "video" ? "" : cfg.background.mediaUrl,
+      videoAudio: false,
+    },
+    appearance: {
+      ...cfg.appearance,
+      mouseEffect: "none",
+      mouseClickRipple: false,
+      customCursorEnabled: false,
+      animatedTabTitle: false,
+      audioReactive: false,
+      hoverTilt: false,
+      entryAnimation: "fade",
+      cardMotion: "none",
+    },
+  };
+}
+
+export async function getShowcaseProfiles(limit = 12): Promise<ShowcaseProfileItem[]> {
+  try {
+    const db = await getDb();
+    const [ownerProf, membersRes] = await Promise.all([
+      getPublishedProfile(),
+      db.query<{
+        uid: number | null;
+        profile_slug: string;
+        plan: string | null;
+        official_badges: unknown;
+        hidden_badges: unknown;
+        published_config: unknown;
+        discord_verified: boolean | null;
+        views_offset: number | null;
+        real_views: string;
+      }>(
+        `SELECT
+           m.uid,
+           m.profile_slug,
+           m.plan,
+           m.official_badges,
+           m.hidden_badges,
+           m.published_config,
+           m.discord_verified,
+           COALESCE(m.views_offset, 0) AS views_offset,
+           COALESCE((SELECT COUNT(*) FROM member_analytics_visits v WHERE v.member_id = m.id), 0)::text AS real_views
+         FROM member_accounts m
+         WHERE m.is_active = TRUE
+           AND COALESCE(m.is_banned, FALSE) = FALSE
+         ORDER BY
+           COALESCE((SELECT COUNT(*) FROM member_analytics_visits v WHERE v.member_id = m.id), 0) DESC,
+           m.updated_at DESC
+         LIMIT $1`,
+        [Math.max(1, Math.min(24, limit))]
+      ),
+    ]);
+
+    const items: ShowcaseProfileItem[] = [];
+    const seenSlugs = new Set<string>();
+
+    // Include founder/owner profile with its exact real config (all badges, layout, lyrics, socials)
+    const ownerSlug = (ownerProf.config.profile.username || "").trim().toLowerCase();
+    if (
+      ownerSlug &&
+      (ownerProf.config.profile.avatarUrl ||
+        ownerProf.config.profile.bio ||
+        ownerProf.config.socials.length > 0)
+    ) {
+      const sanitizedOwner = sanitizeShowcaseConfig(ownerProf.config);
+      items.push({
+        slug: ownerSlug,
+        displayName: (sanitizedOwner.profile.displayName || ownerSlug).slice(0, 32),
+        layout: sanitizedOwner.appearance.layout || "classic-glass",
+        surfaceFx: sanitizedOwner.appearance.cardSurface?.surfaceFx ?? "none",
+        views: Math.max(0, ownerProf.totalViews),
+        uid: 1,
+        discordVerified: true,
+        allowManualStatusDot: true,
+        config: sanitizedOwner,
+        isReal: true,
+      });
+      seenSlugs.add(ownerSlug);
+    }
+
+    for (const r of membersRes.rows) {
+      const slug = (r.profile_slug || "").trim().toLowerCase();
+      if (!slug || seenSlugs.has(slug)) continue;
+      const official = parseOfficialBadges(r.official_badges);
+      const hidden = parseOfficialBadges(r.hidden_badges);
+      const merged = mergeMemberConfig(r.published_config, slug);
+      const rawCfg: ProfileConfig = {
+        ...merged,
+        badges: officialBadgesToProfileBadges(official, hidden),
+      };
+      const cfg = r.plan === "premium" ? rawCfg : applyFreePlanRestrictions(rawCfg);
+
+      // Only showcase members who have customized at least one visible attribute
+      const hasCustomization = Boolean(
+        cfg.profile.avatarUrl ||
+          cfg.profile.bio ||
+          cfg.socials.length > 0 ||
+          cfg.music.playlists.some((pl) => pl.tracks.length > 0) ||
+          (cfg.music.embedTracks && cfg.music.embedTracks.length > 0)
+      );
+      if (!hasCustomization) continue;
+
+      const sanitized = sanitizeShowcaseConfig(cfg);
+      const views = Math.max(
+        0,
+        (cfg.profile.baseViews ?? 0) + Number(r.real_views ?? 0) + Number(r.views_offset ?? 0)
+      );
+      items.push({
+        slug,
+        displayName: (sanitized.profile.displayName || slug).slice(0, 32),
+        layout: sanitized.appearance.layout || "classic-glass",
+        surfaceFx: sanitized.appearance.cardSurface?.surfaceFx ?? "none",
+        views,
+        uid: r.uid ?? 2,
+        discordVerified: Boolean(r.discord_verified),
+        allowManualStatusDot: false,
+        config: sanitized,
+        isReal: true,
+      });
+      seenSlugs.add(slug);
+      if (items.length >= limit) break;
+    }
+
+    return items;
+  } catch {
+    return [];
+  }
+}
+
 export async function checkSlugAvailability(rawSlug: string): Promise<{
   available: boolean;
   slug: string;

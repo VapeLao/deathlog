@@ -16,7 +16,6 @@ import {
   Layers,
   Loader2,
   Lock,
-  Move,
   Monitor,
   Plus,
   Redo2,
@@ -79,6 +78,11 @@ import { BackgroundCanvas } from "@/components/profile/BackgroundCanvas";
 import { alignCanvasRect, alignCanvasResize } from "@/lib/canvas-alignment";
 import { ProfileExperience } from "@/components/profile/ProfileExperience";
 import { CanvasInnerSurface } from "@/components/profile/CanvasInnerSurface";
+import {
+  CardSurfaceFx,
+  CARD_SURFACE_FX_OPTIONS,
+  type CardSurfaceFxId,
+} from "@/components/profile/CardSurfaceFx";
 import { CanvasCardBanner } from "@/components/profile/CanvasCardBanner";
 import { CardAudioHalo } from "@/components/profile/CardAudioHalo";
 import { SocialSurfaceBeam } from "@/components/profile/SocialSurfaceMedia";
@@ -521,9 +525,6 @@ function SidebarTabs({
     <>
       <header className="dl-inspector-header">
         <div className="dl-inspector-titlebar">
-          <span className="dl-inspector-glyph" aria-hidden="true">
-            <Move className="h-3.5 w-3.5" />
-          </span>
           <span className="dl-inspector-title">{title}</span>
           {onClose && (
             <button
@@ -896,6 +897,39 @@ function PresetAppearanceControls({
             display={`${Math.min(36, appearance.borderRadius)}px`}
             onChange={(v) => patchAppearance({ borderRadius: Math.min(36, v) })}
           />
+          <div className="dl-field">
+            <span className="dl-field-label">Card effect</span>
+            <div className="dl-choice-grid" role="group" aria-label="Card surface effect">
+              {CARD_SURFACE_FX_OPTIONS.map((fx) => (
+                <button
+                  key={fx.id}
+                  type="button"
+                  aria-pressed={((surface.surfaceFx ?? "none") as CardSurfaceFxId) === fx.id}
+                  data-span={fx.id === "none" ? "2" : undefined}
+                  onClick={() => updateSurface({ surfaceFx: fx.id })}
+                  className="dl-choice"
+                >
+                  {fx.label}
+                </button>
+              ))}
+            </div>
+          </div>
+          <WidgetToggle
+            label="Sparkles overlay"
+            checked={Boolean(surface.surfaceFxSparkles)}
+            onChange={(v) => updateSurface({ surfaceFxSparkles: v })}
+          />
+          {((surface.surfaceFx && surface.surfaceFx !== "none") || surface.surfaceFxSparkles) && (
+            <MiniSlider
+              label="Effect opacity"
+              value={Math.round((surface.surfaceFxOpacity ?? 0.45) * 100)}
+              min={10}
+              max={100}
+              step={5}
+              display={`${Math.round((surface.surfaceFxOpacity ?? 0.45) * 100)}%`}
+              onChange={(v) => updateSurface({ surfaceFxOpacity: v / 100 })}
+            />
+          )}
         </div>
       </section>
 
@@ -1591,6 +1625,9 @@ function WidgetContainerPanel({
         mediaOpacity: style.mediaOpacity,
         mediaBlur: style.mediaBlur,
         mediaDim: style.mediaDim,
+        surfaceFx: style.surfaceFx,
+        surfaceFxOpacity: style.surfaceFxOpacity,
+        surfaceFxSparkles: style.surfaceFxSparkles,
       });
     } else {
       onChange(materializeContainerStyle(style, appearance, accent));
@@ -1889,6 +1926,41 @@ function WidgetContainerPanel({
           </div>
         </details>
       )}
+      <details className="dl-fold" open={Boolean((style.surfaceFx && style.surfaceFx !== "none") || style.surfaceFxSparkles)}>
+        <summary>Container effect</summary>
+        <div className="space-y-3">
+          <div className="dl-choice-grid" role="group" aria-label="Container surface effect">
+            {CARD_SURFACE_FX_OPTIONS.map((fx) => (
+              <button
+                key={fx.id}
+                type="button"
+                aria-pressed={((style.surfaceFx ?? "none") as CardSurfaceFxId) === fx.id}
+                data-span={fx.id === "none" ? "2" : undefined}
+                onClick={() => update({ surfaceFx: fx.id })}
+                className="dl-choice"
+              >
+                {fx.label}
+              </button>
+            ))}
+          </div>
+          <WidgetToggle
+            label="Sparkles overlay"
+            checked={Boolean(style.surfaceFxSparkles)}
+            onChange={(v) => update({ surfaceFxSparkles: v })}
+          />
+          {((style.surfaceFx && style.surfaceFx !== "none") || style.surfaceFxSparkles) && (
+            <MiniSlider
+              label="Effect opacity"
+              value={Math.round((style.surfaceFxOpacity ?? 0.45) * 100)}
+              min={10}
+              max={100}
+              step={5}
+              display={`${Math.round((style.surfaceFxOpacity ?? 0.45) * 100)}%`}
+              onChange={(v) => update({ surfaceFxOpacity: v / 100 })}
+            />
+          )}
+        </div>
+      </details>
       </div>
     </section>
 
@@ -8553,7 +8625,10 @@ export function CustomCanvasStudio({
                                 type="button"
                                 onClick={() => openInspectorPicker(inspectorSelection || "", "badges")}
                                 aria-pressed={
-                                  pickerTarget?.id === inspectorSelection && pickerTarget.kind === "badges"
+                                  usingPresetInspector
+                                    ? presetPicker === "badges"
+                                    : pickerTarget?.id === inspectorSelection &&
+                                      pickerTarget.kind === "badges"
                                 }
                                 className="dl-action-btn"
                               >
@@ -9101,8 +9176,10 @@ export function CustomCanvasStudio({
                                     type="button"
                                     onClick={() => openInspectorPicker(inspectorSelection || "", "links")}
                                     aria-pressed={
-                                      pickerTarget?.id === inspectorSelection &&
-                                      pickerTarget.kind === "links"
+                                      usingPresetInspector
+                                        ? presetPicker === "links"
+                                        : pickerTarget?.id === inspectorSelection &&
+                                          pickerTarget.kind === "links"
                                     }
                                     className="dl-action-btn"
                                   >
@@ -9788,13 +9865,13 @@ export function CustomCanvasStudio({
                   onClickCapture={preventPresetNavigation}
                   className="relative mx-auto flex min-h-full w-full select-none justify-center"
                 >
-                  <div className="pointer-events-none absolute inset-0 overflow-hidden">
+                  <div className="pointer-events-none absolute inset-0 z-0 isolate overflow-hidden">
                     <BackgroundCanvas background={config.background} accentColor={config.appearance.accentColor} secondaryAccent={config.appearance.secondaryAccent} contained />
                     <ProfileShaderLayer shader={config.appearance.profileShader ?? "none"} accentColor={config.appearance.accentColor} contained />
                     <ProfileOverlayFx effect={config.appearance.overlayEffect ?? "none"} opacity={appearance.overlayOpacity ?? 0.7} accentColor={appearance.overlayColor || appearance.accentColor} secondaryColor={appearance.overlaySecondaryColor || (appearance.overlayEffect === "grid" ? appearance.overlayColor || appearance.accentColor : undefined)} gridSpacing={appearance.overlayGridSpacing} contained />
                   </div>
                   <div
-                    className="relative flex min-h-full shrink-0 justify-center"
+                    className="relative z-10 flex min-h-full shrink-0 justify-center"
                     style={
                       desktopScale < 1
                         ? {
@@ -9941,7 +10018,7 @@ export function CustomCanvasStudio({
           >
             <MouseEffectsLayer mode={appearance.mouseEffect} color={appearance.mouseEffectColor || appearance.accentColor} secondaryColor={appearance.mouseEffectSecondaryColor} size={appearance.mouseEffectSize} opacity={appearance.mouseEffectOpacity} clickRipple={appearance.mouseClickRipple} contained />
             {/* User's Real Background & Shader */}
-            <div className="pointer-events-none absolute inset-0 overflow-hidden">
+            <div className="pointer-events-none absolute inset-0 z-0 isolate overflow-hidden">
               <BackgroundCanvas
                 background={config.background}
                 accentColor={config.appearance.accentColor}
@@ -10082,6 +10159,14 @@ export function CustomCanvasStudio({
                 )}
               <CanvasCardBanner profile={config.profile} cardColor={appearance.cardColor} />
               <CanvasInnerSurface surface={cardSurface} />
+              {cardSurface && ((cardSurface.surfaceFx && cardSurface.surfaceFx !== "none") || cardSurface.surfaceFxSparkles) && (
+                <CardSurfaceFx
+                  effect={cardSurface.surfaceFx}
+                  opacity={cardSurface.surfaceFxOpacity ?? 0.45}
+                  sparkles={Boolean(cardSurface.surfaceFxSparkles)}
+                  className="z-0"
+                />
+              )}
               {borderStyleMode === "beam" && (
                 <span
                   aria-hidden="true"
@@ -10469,6 +10554,7 @@ export function CustomCanvasStudio({
                     clipStartSec={config.music.clipStartSec ?? 0}
                     clipLengthSec={config.music.clipLengthSec}
                     surfaceOverride={musicSurfaceOverride}
+                    surfaceFx={resolveContainerStyle({ matchMain: true, ...config.music.style }, appearance, appearance.accentColor).surfaceFx}
                     lyricsContainerHeight={canvas.musicHeight}
                     lyricsVisibleLines={config.music.styleSettings?.lyrics?.lyricsVisibleLines}
                     onLyricsLineCountChange={setLyricLineCount}
@@ -10749,30 +10835,37 @@ export function CustomCanvasStudio({
                 </section>
               </div>
             ) : (
-              <>
-                {namedCardInspector ?? inspector}
-                {usingPresetInspector && presetInspectorOpen && <div className="dl-inspector-extra empty:hidden">
-              {presetPicker && (selectionBase === "links" || selectionBase === "badges") && (() => {
-                const isBadges = presetPicker === "badges";
-                const items = isBadges ? badgePickerItems : linkPickerItems;
-                const picked = (isBadges ? selStyle?.badgeIds : selStyle?.linkIds) ?? items.map((item) => item.id);
-                return <CanvasItemPicker title={isBadges ? "Badges" : "Links"} items={items} selectedIds={picked}
-                  onClose={() => setPresetPicker(null)} layout={isBadges ? "grid" : "list"}
-                  onToggle={(id) => {
-                    const next = picked.includes(id) ? picked.filter((entry) => entry !== id) : [...picked, id];
-                    setSelStyle(isBadges ? { badgeIds: next } : { linkIds: next });
-                  }} />;
-              })()}
-
-                </div>}
-                {!showingNamedDesign && gearOpen && pickerNode && <div className="dl-inspector-extra">{pickerNode}</div>}
-              </>
+              <>{namedCardInspector ?? inspector}</>
             )}
             </SidebarTabs>
             </div>
           </aside>
         )}
       </div>
+
+      {/* Floating Badges / Links Picker — mounted outside SidebarTabs so tab filters never hide it */}
+      {usingPresetInspector && presetPicker && (selectionBase === "links" || selectionBase === "badges") && (() => {
+        const isBadges = presetPicker === "badges";
+        const items = isBadges ? badgePickerItems : linkPickerItems;
+        const defaultIds = items.filter((item) => !item.locked).map((item) => item.id);
+        const picked = (isBadges ? selStyle?.badgeIds : selStyle?.linkIds) ?? defaultIds;
+        return (
+          <CanvasItemPicker
+            title={isBadges ? "Choose badges" : "Choose links"}
+            items={items}
+            selectedIds={picked}
+            onClose={() => setPresetPicker(null)}
+            layout={isBadges ? "grid" : "list"}
+            onToggle={(id) => {
+              const next = picked.includes(id)
+                ? picked.filter((entry) => entry !== id)
+                : [...picked, id];
+              setSelStyle(isBadges ? { badgeIds: next } : { linkIds: next });
+            }}
+          />
+        );
+      })()}
+      {!showingNamedDesign && pickerNode}
     </div>
   );
 }

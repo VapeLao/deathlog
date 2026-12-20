@@ -258,6 +258,28 @@ export function AdminWorkspace(initial: BootstrapProps) {
   const [musicUploadPct, setMusicUploadPct] = useState<number | null>(null);
   const [musicDragOver, setMusicDragOver] = useState(false);
   const [editingMusicTrackId, setEditingMusicTrackId] = useState<string | null>(null);
+  const [showAllMusicTracks, setShowAllMusicTracks] = useState(false);
+
+  const normalizeTrackUrlKey = (raw: string): string => {
+    const trimmed = raw.trim();
+    if (!trimmed) return "";
+    try {
+      const u = new URL(trimmed);
+      const host = u.hostname.replace(/^www\./i, "").toLowerCase();
+      if (host === "youtu.be") {
+        const vid = u.pathname.replace(/^\/+/, "").split("/")[0];
+        if (vid) return `yt:${vid}`;
+      }
+      if (host.endsWith("youtube.com") || host === "music.youtube.com") {
+        const vid = u.searchParams.get("v");
+        if (vid) return `yt:${vid}`;
+      }
+      const cleanPath = u.pathname.replace(/\/+$/, "").toLowerCase();
+      return `${host}${cleanPath}`;
+    } catch {
+      return trimmed.toLowerCase().replace(/\/+$/, "");
+    }
+  };
   const musicFileInputRef = useRef<HTMLInputElement | null>(null);
 
   const handleImportPlaylist = async () => {
@@ -275,6 +297,14 @@ export function AdminWorkspace(initial: BootstrapProps) {
         notify("Paste a valid Spotify, SoundCloud, or YouTube link.", "err");
         return;
       }
+      const targetKey = normalizeTrackUrlKey(targetUrl);
+      const alreadyByUrl = (config.music.embedTracks ?? []).some(
+        (t) => t.url.trim() && normalizeTrackUrlKey(t.url) === targetKey
+      );
+      if (alreadyByUrl) {
+        notify("This song is already in your tracks.", "err");
+        return;
+      }
       setImportingPlaylist(true);
       try {
         const metaRes = await fetch(`/api/public/music-meta?url=${encodeURIComponent(targetUrl)}`);
@@ -284,15 +314,37 @@ export function AdminWorkspace(initial: BootstrapProps) {
           artist?: string;
           coverUrl?: string;
         } | null;
+        const resolvedTitle = meta?.title?.trim() || parsed.label;
+        const resolvedArtist = meta?.artist?.trim() || "";
+        const normTitle = resolvedTitle.toLowerCase();
+        const normArtist = resolvedArtist.toLowerCase();
+        const alreadyByMeta =
+          normTitle.length > 0 &&
+          normArtist.length > 0 &&
+          ((config.music.embedTracks ?? []).some(
+            (t) =>
+              t.title.trim().toLowerCase() === normTitle &&
+              (t.artist ?? "").trim().toLowerCase() === normArtist
+          ) ||
+            activePlaylist.tracks.some(
+              (t) =>
+                t.title.trim().toLowerCase() === normTitle &&
+                t.artist.trim().toLowerCase() === normArtist
+            ));
+        if (alreadyByMeta) {
+          notify("This song is already in your tracks.", "err");
+          return;
+        }
         const newEntry = {
           id: `et-${Math.random().toString(36).slice(2, 8)}`,
-          title: meta?.title?.trim() || parsed.label,
-          artist: meta?.artist?.trim() || "",
+          title: resolvedTitle,
+          artist: resolvedArtist,
           coverUrl: meta?.coverUrl?.trim() || "",
           url: targetUrl,
         };
         patch((p) => {
           const existing = (p.music.embedTracks ?? []).filter((t) => t.url.trim().length > 0);
+          if (existing.some((t) => normalizeTrackUrlKey(t.url) === targetKey)) return p;
           const existingUploads = p.music.playlists.reduce((n, pl) => n + pl.tracks.length, 0);
           const hadNoTracks =
             existing.length + existingUploads + (p.music.embedUrl?.trim() && existing.length === 0 ? 1 : 0) === 0;
@@ -338,12 +390,27 @@ export function AdminWorkspace(initial: BootstrapProps) {
         coverUrl?: string;
         url: string;
       }>;
+      const existingKeys = new Set(
+        (config.music.embedTracks ?? [])
+          .filter((t) => t.url.trim().length > 0)
+          .map((t) => normalizeTrackUrlKey(t.url))
+      );
+      const uniqueImported = imported.filter((t) => {
+        const key = normalizeTrackUrlKey(t.url);
+        if (!key || existingKeys.has(key)) return false;
+        existingKeys.add(key);
+        return true;
+      });
+      if (uniqueImported.length === 0) {
+        notify("These songs are already in your tracks.", "err");
+        return;
+      }
       patch((p) => {
         const existing = (p.music.embedTracks ?? []).filter((t) => t.url.trim().length > 0);
         const existingUploads = p.music.playlists.reduce((n, pl) => n + pl.tracks.length, 0);
         const hadNoTracks =
           existing.length + existingUploads + (p.music.embedUrl?.trim() && existing.length === 0 ? 1 : 0) === 0;
-        const merged = [...existing, ...imported].slice(0, 50);
+        const merged = [...existing, ...uniqueImported].slice(0, 50);
         return {
           ...p,
           music: {
@@ -366,6 +433,15 @@ export function AdminWorkspace(initial: BootstrapProps) {
   };
 
   const handleDirectAudioUpload = async (file: File) => {
+    const cleanTitle = file.name.replace(/\.[^.]+$/, "").trim().slice(0, 200) || "Untitled Track";
+    const normTitle = cleanTitle.toLowerCase();
+    const duplicateUpload = activePlaylist.tracks.some(
+      (t) => t.title.trim().toLowerCase() === normTitle
+    );
+    if (duplicateUpload) {
+      notify("This song is already in your tracks.", "err");
+      return;
+    }
     setMusicUploading(true);
     setMusicUploadPct(null);
     try {
@@ -381,7 +457,6 @@ export function AdminWorkspace(initial: BootstrapProps) {
       }
       const uploadedAsset = result.asset;
       setAssets((prev) => [uploadedAsset, ...prev]);
-      const cleanTitle = file.name.replace(/\.[^.]+$/, "").trim().slice(0, 200) || "Untitled Track";
       const newTrack: MusicTrack = {
         id: "trk-" + Math.random().toString(36).slice(2, 9),
         title: cleanTitle,
@@ -1169,9 +1244,6 @@ export function AdminWorkspace(initial: BootstrapProps) {
           <span className="font-brand text-[16px] font-semibold tracking-tight text-white">
             deathlog<span className="text-zinc-500">.</span>lol
           </span>
-          <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-md border border-white/[0.1] bg-white/[0.05] text-zinc-400 leading-none">
-            Beta
-          </span>
         </button>
 
         <div className="flex items-center gap-2">
@@ -1433,9 +1505,6 @@ export function AdminWorkspace(initial: BootstrapProps) {
               />
               <span className="font-brand text-[18px] font-semibold tracking-tight text-white leading-none">
                 deathlog<span className="text-zinc-500">.</span>lol
-              </span>
-              <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-md border border-white/[0.1] bg-white/[0.05] text-zinc-400 leading-none">
-                Beta
               </span>
             </div>
 
@@ -2571,6 +2640,8 @@ export function AdminWorkspace(initial: BootstrapProps) {
             const hasPlaylistOpts = ps === "dock";
             const hasToggleRow = hasScrubberOpt || hasVisualizerOpt || hasPlaylistOpts;
             const compactLayout = config.appearance.layout === "compact";
+            const isLyricsCardLayout =
+              !config.customCanvas?.enabled && config.appearance.layout === "lyrics-card";
             const currentPos = config.music.playerPosition ?? "bottom-left";
             const effectivePos = compactLayout && currentPos === "inline" ? "bottom-left" : currentPos;
             const volPct = Math.round(activePlaylist.defaultVolume * 100);
@@ -2585,11 +2656,7 @@ export function AdminWorkspace(initial: BootstrapProps) {
                     </h2>
                     {activeTrackCount > 0 && (
                       <div className="mt-1 flex items-center gap-2 text-xs text-zinc-500">
-                        <span className="tabular-nums">
-                          {activeTrackCount} {activeTrackCount === 1 ? "track" : "tracks"}
-                        </span>
-                        <span aria-hidden="true">·</span>
-                        <span>{styleLabels[ps] ?? ps}</span>
+                        <span>{isLyricsCardLayout ? "Lyrics Card" : (styleLabels[ps] ?? ps)}</span>
                       </div>
                     )}
                   </div>
@@ -2770,7 +2837,6 @@ export function AdminWorkspace(initial: BootstrapProps) {
                         <div className="p-5 space-y-2.5">
                           <div className="flex items-center justify-between gap-2">
                             <label className="text-[13px] font-medium text-white">Upload audio</label>
-                            <span className="font-mono text-[10.5px] text-zinc-500">MP3 · WAV · M4A · OGG</span>
                           </div>
                           <input
                             ref={musicFileInputRef}
@@ -2834,18 +2900,28 @@ export function AdminWorkspace(initial: BootstrapProps) {
                     {activeTrackCount > 0 && (
                       <>
                         {/* BENTO ROW 1: Tracks (7) + Playback Controls (5) */}
-                        <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-stretch">
+                        <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
                           {/* Tracks Card */}
                           <section className="dl-studio-card xl:col-span-7 min-w-0 p-5 flex flex-col gap-3">
                             <div className="flex items-center justify-between gap-2">
                               <span className="text-[13px] font-semibold text-white">Tracks</span>
-                              <span className="text-[11px] font-mono tabular-nums text-zinc-500">
-                                {activeTrackCount} {activeTrackCount === 1 ? "track" : "tracks"}
-                              </span>
                             </div>
 
-                            <div className="divide-y divide-white/[0.06] -mx-2">
-                              {validEmbedTracks.map((et, idx) => {
+                            {(() => {
+                              const totalTracks = validEmbedTracks.length + uploadTracks.length;
+                              const maxVisible = 3;
+                              const visibleEmbedTracks = showAllMusicTracks
+                                ? validEmbedTracks
+                                : validEmbedTracks.slice(0, maxVisible);
+                              const remainingUploadSlots = showAllMusicTracks
+                                ? uploadTracks.length
+                                : Math.max(0, maxVisible - visibleEmbedTracks.length);
+                              const visibleUploadTracks = uploadTracks.slice(0, remainingUploadSlots);
+                              const hiddenTrackCount = Math.max(0, totalTracks - maxVisible);
+                              return (
+                                <>
+                                  <div className="divide-y divide-white/[0.06] -mx-2">
+                                    {visibleEmbedTracks.map((et, idx) => {
                                 const parsed = parseMusicEmbedUrl(et.url.trim());
                                 const isEditing = editingMusicTrackId === et.id;
                                 return (
@@ -3036,7 +3112,7 @@ export function AdminWorkspace(initial: BootstrapProps) {
                                 );
                               })}
 
-                              {uploadTracks.map((t, idx) => {
+                                    {visibleUploadTracks.map((t, idx) => {
                                 const isEditing = editingMusicTrackId === t.id;
                                 return (
                                   <div key={t.id}>
@@ -3226,7 +3302,69 @@ export function AdminWorkspace(initial: BootstrapProps) {
                                   </div>
                                 );
                               })}
-                            </div>
+                                  </div>
+                                  {hiddenTrackCount > 0 && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setShowAllMusicTracks((prev) => !prev)}
+                                      className="mt-1 w-full rounded-xl border border-white/[0.08] bg-white/[0.03] hover:bg-white/[0.06] hover:border-white/20 px-3 py-2 text-[11.5px] font-medium text-zinc-300 hover:text-white transition inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                                    >
+                                      {showAllMusicTracks ? (
+                                        <>
+                                          <ChevronUp className="w-3.5 h-3.5" />
+                                          <span>Show less</span>
+                                        </>
+                                      ) : (
+                                        <>
+                                          <ChevronDown className="w-3.5 h-3.5" />
+                                          <span>Show {hiddenTrackCount} more</span>
+                                        </>
+                                      )}
+                                    </button>
+                                  )}
+                                </>
+                              );
+                            })()}
+
+                            {/* Compact Song Clip Trimmer nested inside Tracks below the song */}
+                            {musicPlaylistTrackCount <= 1 && !hasAnySpotify && (
+                              <div className="border-t border-white/[0.06] pt-3.5 mt-0.5">
+                                <MusicClipEditor
+                                  compact
+                                  sourceMode={validEmbedTracks.length > 0 ? "embed" : "upload"}
+                                  tracks={uploadTracks.map((t) => ({
+                                    id: t.id,
+                                    title: t.title,
+                                    audioUrl: t.audioUrl,
+                                  }))}
+                                  embedTracks={validEmbedTracks.map((t) => ({ id: t.id, url: t.url }))}
+                                  clipStartSec={config.music.clipStartSec ?? 0}
+                                  clipLengthSec={config.music.clipLengthSec}
+                                  previewVolume={
+                                    (config.music.startingVolumeMode ?? "auto") === "custom"
+                                      ? activePlaylist.defaultVolume
+                                      : (() => {
+                                          try {
+                                            const saved =
+                                              typeof window !== "undefined"
+                                                ? localStorage.getItem("dl_vol")
+                                                : null;
+                                            const n = saved !== null ? Number(saved) : NaN;
+                                            return Number.isFinite(n) && n >= 0 && n <= 1 ? n : 0.8;
+                                          } catch {
+                                            return 0.8;
+                                          }
+                                        })()
+                                  }
+                                  onChange={(next) =>
+                                    patch((p) => ({
+                                      ...p,
+                                      music: { ...p.music, ...next },
+                                    }))
+                                  }
+                                />
+                              </div>
+                            )}
                           </section>
 
                           {/* Playback Quick Settings Bento Card */}
@@ -3357,62 +3495,47 @@ export function AdminWorkspace(initial: BootstrapProps) {
                           </section>
                         </div>
 
-                        {/* Song Clip Trimmer (single non-Spotify track) */}
-                        {musicPlaylistTrackCount <= 1 && !hasAnySpotify && (
-                          <section className="dl-studio-card p-5">
-                            <MusicClipEditor
-                              sourceMode={validEmbedTracks.length > 0 ? "embed" : "upload"}
-                              tracks={uploadTracks.map((t) => ({
-                                id: t.id,
-                                title: t.title,
-                                audioUrl: t.audioUrl,
-                              }))}
-                              embedTracks={validEmbedTracks.map((t) => ({ id: t.id, url: t.url }))}
-                              clipStartSec={config.music.clipStartSec ?? 0}
-                              clipLengthSec={config.music.clipLengthSec}
-                              previewVolume={
-                                (config.music.startingVolumeMode ?? "auto") === "custom"
-                                  ? activePlaylist.defaultVolume
-                                  : (() => {
-                                      try {
-                                        const saved =
-                                          typeof window !== "undefined"
-                                            ? localStorage.getItem("dl_vol")
-                                            : null;
-                                        const n = saved !== null ? Number(saved) : NaN;
-                                        return Number.isFinite(n) && n >= 0 && n <= 1 ? n : 0.8;
-                                      } catch {
-                                        return 0.8;
-                                      }
-                                    })()
-                              }
-                              onChange={(next) =>
-                                patch((p) => ({
-                                  ...p,
-                                  music: { ...p.music, ...next },
-                                }))
-                              }
-                            />
-                          </section>
-                        )}
-
                         {/* BENTO ROW 2: Player Style + Placement & Style Controls */}
                         <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-stretch">
                           <section
                             className={`dl-studio-card min-w-0 p-5 flex flex-col gap-3.5 ${
-                              ps === "invisible" ? "xl:col-span-12" : "xl:col-span-7"
+                              ps === "invisible" || isLyricsCardLayout ? "xl:col-span-12" : "xl:col-span-7"
                             }`}
                           >
                             <div className="flex items-center justify-between gap-2">
                               <span className="text-[13px] font-semibold text-white">Player style</span>
-                              <span className="text-[11px] text-zinc-500">
-                                {styleLabels[ps] ?? ps}
-                              </span>
+                              {isLyricsCardLayout ? (
+                                <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-zinc-400">
+                                  <Lock className="w-3 h-3 text-zinc-500" />
+                                  <span>Locked by Lyrics Card</span>
+                                </span>
+                              ) : (
+                                <span className="text-[11px] text-zinc-500">
+                                  {styleLabels[ps] ?? ps}
+                                </span>
+                              )}
                             </div>
+                            {isLyricsCardLayout && (
+                              <div className="dl-studio-subcard rounded-xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
+                                <div className="flex items-center gap-2 text-xs text-zinc-400 min-w-0">
+                                  <Lock className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
+                                  <span>
+                                    Lyrics Card is active — all Player styles are locked. Change your card design in Custom to unlock.
+                                  </span>
+                                </div>
+                                <Link
+                                  href="/custom"
+                                  className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg border border-white/[0.12] bg-white/[0.04] hover:bg-white/[0.09] text-[11px] font-medium text-white transition shrink-0"
+                                >
+                                  <span>Open Custom</span>
+                                </Link>
+                              </div>
+                            )}
                             <MusicPlayerStyleGrid
                               compact
                               value={ps}
                               hasPremium={hasPremium}
+                              lockedByLyricsCard={isLyricsCardLayout}
                               previewTrack={combinedPreviewList[0]}
                               previewCovers={combinedPreviewList.slice(0, 3).map((tr) => tr.coverUrl?.trim() || "")}
                               previewTracks={combinedPreviewList.slice(0, 5).map((tr) => ({
@@ -3424,7 +3547,8 @@ export function AdminWorkspace(initial: BootstrapProps) {
                               accentColor={config.appearance.accentColor}
                               hasPlaylist={musicPlaylistTrackCount > 1}
                               showTrackNav={musicPlaylistTrackCount > 1}
-                              onChange={(nextStyle) =>
+                              onChange={(nextStyle) => {
+                                if (isLyricsCardLayout) return;
                                 patch((p) => {
                                   const saved = p.music.styleSettings?.[nextStyle];
                                   return {
@@ -3450,12 +3574,12 @@ export function AdminWorkspace(initial: BootstrapProps) {
                                         : {}),
                                     },
                                   };
-                                })
-                              }
+                                });
+                              }}
                             />
                           </section>
 
-                          {ps !== "invisible" && (
+                          {ps !== "invisible" && !isLyricsCardLayout && (
                             <section className="dl-studio-card xl:col-span-5 min-w-0 p-5 flex flex-col justify-between gap-4">
                               <div className="space-y-3">
                                 <div className="flex items-center justify-between gap-2">

@@ -75,14 +75,36 @@ export function ProfileOverlayFx({
     resize();
     window.addEventListener("resize", resize);
 
-    type Star = {
+    type AmbientStar = {
+      nx: number;
+      ny: number;
+      r: number;
+      baseAlpha: number;
+      speed: number;
+      phase: number;
+      sparkle: boolean;
+    };
+    type MeteorSpark = {
       x: number;
       y: number;
       vx: number;
       vy: number;
-      len: number;
       life: number;
-      phase: number;
+      maxLife: number;
+      r: number;
+    };
+    type ShootingStar = {
+      x: number;
+      y: number;
+      vx: number;
+      vy: number;
+      speed: number;
+      len: number;
+      width: number;
+      age: number;
+      duration: number;
+      cooldown: number;
+      sparkTimer: number;
     };
     type Firefly = {
       x: number;
@@ -102,15 +124,59 @@ export function ProfileOverlayFx({
       phase: number;
     };
 
-    const stars: Star[] = Array.from({ length: 10 }, () => ({
-      x: Math.random() * w * 1.4 - w * 0.2,
-      y: Math.random() * h * 0.7,
-      vx: 4.2 + Math.random() * 4.8,
-      vy: 2.2 + Math.random() * 2.8,
-      len: 70 + Math.random() * 110,
-      life: Math.random(),
+    const ambientStars: AmbientStar[] = Array.from({ length: 38 }, (_, idx) => ({
+      nx: Math.random(),
+      ny: Math.random() * 0.88,
+      r: idx < 7 ? 1.15 + Math.random() * 0.65 : 0.45 + Math.random() * 0.75,
+      baseAlpha: idx < 7 ? 0.48 + Math.random() * 0.34 : 0.16 + Math.random() * 0.34,
+      speed: 0.7 + Math.random() * 1.6,
       phase: Math.random() * Math.PI * 2,
+      sparkle: idx < 6,
     }));
+
+    const spawnMeteor = (initialDelay: number): ShootingStar => {
+      // Consistent graceful diagonal across the full viewport from top or left edge to opposite edge
+      const angleDeg = 26 + Math.random() * 14;
+      const rad = (angleDeg * Math.PI) / 180;
+      const dx = Math.cos(rad);
+      const dy = Math.sin(rad);
+      const len = 115 + Math.random() * 110;
+      const speed = 460 + Math.random() * 240; // px/sec — crisp celestial glide across full width
+
+      // Spawn along top edge or left edge so every star crosses cleanly corner-to-corner / edge-to-edge
+      const fromTop = Math.random() < 0.56;
+      const startX = fromTop ? Math.random() * w * 0.78 : -28;
+      const startY = fromTop ? -28 : Math.random() * h * 0.62;
+
+      // Exact travel distance until the entire tail exits past the opposite edge
+      const distToRight = (w + len + 64 - startX) / dx;
+      const distToBottom = (h + len + 64 - startY) / dy;
+      const travelDist = Math.max(Math.min(distToRight, distToBottom), 240);
+      const duration = Math.max(1.15, travelDist / speed);
+
+      return {
+        x: startX,
+        y: startY,
+        vx: dx * speed,
+        vy: dy * speed,
+        speed,
+        len,
+        width: 1.35 + Math.random() * 0.85,
+        age: 0,
+        duration,
+        cooldown: initialDelay,
+        sparkTimer: 0,
+      };
+    };
+
+    const meteors: ShootingStar[] = [
+      spawnMeteor(0.15),
+      spawnMeteor(0.95),
+      spawnMeteor(1.95),
+      spawnMeteor(3.05),
+      spawnMeteor(4.15),
+    ];
+    const sparks: MeteorSpark[] = [];
 
     const fireflies: Firefly[] = Array.from({ length: 42 }, () => ({
       x: Math.random() * w,
@@ -153,10 +219,15 @@ export function ProfileOverlayFx({
       }
     };
 
+    let lastTime = 0;
+
     const draw = (t: number) => {
       const [ar, ag, ab] = palette.current.primary;
-      const second = palette.current.secondary.join(",");
+      const [sr, sg, sb] = palette.current.secondary;
+      const second = `${sr},${sg},${sb}`;
       const sec = t * 0.001;
+      const dt = lastTime > 0 ? Math.min(0.05, Math.max(0.001, (t - lastTime) * 0.001)) : 1 / 60;
+      lastTime = t;
       ctx.clearRect(0, 0, w, h);
 
       if (effect === "aurora") {
@@ -178,43 +249,173 @@ export function ProfileOverlayFx({
         }
         ctx.restore();
       } else if (effect === "shooting-stars") {
-        for (let i = 0; i < stars.length; i++) {
-          const s = stars[i];
-          if (!reduced) {
-            s.x += s.vx * 5.4;
-            s.y += s.vy * 5.4;
-            s.life -= 0.007;
+        ctx.save();
+
+        // 1. Subtle twinkling ambient night starfield
+        for (let i = 0; i < ambientStars.length; i++) {
+          const st = ambientStars[i];
+          const sx = st.nx * w;
+          const sy = st.ny * h;
+          const twinkle = reduced
+            ? 0.8
+            : 0.45 + 0.55 * (0.5 + 0.5 * Math.sin(sec * st.speed + st.phase));
+          const alpha = st.baseAlpha * twinkle;
+
+          ctx.fillStyle = `rgba(${second}, ${alpha.toFixed(3)})`;
+          ctx.beginPath();
+          ctx.arc(sx, sy, st.r, 0, Math.PI * 2);
+          ctx.fill();
+
+          if (st.sparkle && alpha > 0.32) {
+            const arm = st.r * 3.8 * twinkle;
+            const gStar = ctx.createRadialGradient(sx, sy, 0, sx, sy, arm);
+            gStar.addColorStop(0, `rgba(${second}, ${(alpha * 0.55).toFixed(3)})`);
+            gStar.addColorStop(0.45, `rgba(${ar}, ${ag}, ${ab}, ${(alpha * 0.22).toFixed(3)})`);
+            gStar.addColorStop(1, "rgba(0,0,0,0)");
+            ctx.fillStyle = gStar;
+            ctx.beginPath();
+            ctx.arc(sx, sy, arm, 0, Math.PI * 2);
+            ctx.fill();
           }
-          const tailX = s.x - s.len;
-          const tailY = s.y - s.len * (s.vy / s.vx);
-          if (s.x > w + 180 || s.y > h + 140 || s.life <= 0) {
-            if (reduced) {
-              s.life = 1;
-            } else {
-              s.x = Math.random() * w * 1.15 - w * 0.28;
-              s.y = -40 - Math.random() * h * 0.22;
-              s.life = 0.8 + Math.random() * 0.2;
+        }
+
+        // 2. Graceful staggered shooting stars crossing the entire viewport edge-to-edge
+        ctx.globalCompositeOperation = "lighter";
+        for (let i = 0; i < meteors.length; i++) {
+          const m = meteors[i];
+
+          const dirX = m.vx / m.speed;
+          const dirY = m.vy / m.speed;
+
+          if (reduced) {
+            // Static serene constellation snapshot for reduced motion
+            if (i >= 2) continue;
+            m.cooldown = 0;
+            m.age = m.duration * 0.45;
+            m.x = i === 0 ? w * 0.34 : w * 0.72;
+            m.y = i === 0 ? h * 0.32 : h * 0.58;
+          } else {
+            if (m.cooldown > 0) {
+              m.cooldown -= dt;
+              continue;
+            }
+            m.age += dt;
+            m.x += m.vx * dt;
+            m.y += m.vy * dt;
+
+            const currentTailX = m.x - dirX * m.len;
+            const currentTailY = m.y - dirY * m.len;
+            if (m.age >= m.duration || currentTailX > w + 48 || currentTailY > h + 48) {
+              meteors[i] = spawnMeteor(0.6 + Math.random() * 2.2);
+              continue;
             }
           }
-          const fade = Math.max(0, Math.min(1, s.life));
-          const grad = ctx.createLinearGradient(tailX, tailY, s.x, s.y);
-          grad.addColorStop(0, "rgba(255,255,255,0)");
-          grad.addColorStop(0.65, `rgba(${ar}, ${ag}, ${ab}, ${0.32 * fade})`);
-          grad.addColorStop(1, `rgba(${second},${0.92 * fade})`);
-          ctx.save();
-          ctx.strokeStyle = grad;
-          ctx.lineWidth = 1.6;
+
+          const progress = Math.max(0, Math.min(1, m.age / m.duration));
+          // Flat-top envelope: crisp entry fade-in, stays 100% luminous across the entire screen, exits past opposite edge
+          let env = 1;
+          if (progress < 0.06) {
+            env = progress / 0.06;
+          } else if (progress > 0.94) {
+            env = (1 - progress) / 0.06;
+          }
+          if (env <= 0.01) continue;
+
+          const perpX = -dirY;
+          const perpY = dirX;
+          const activeLen = m.len * (0.72 + 0.28 * env);
+          const tailX = m.x - dirX * activeLen;
+          const tailY = m.y - dirY * activeLen;
+
+          // Emit delicate fading stardust sparks near the head
+          if (!reduced && env > 0.35 && sparks.length < 36) {
+            m.sparkTimer += dt;
+            if (m.sparkTimer >= 0.045) {
+              m.sparkTimer = 0;
+              sparks.push({
+                x: m.x - dirX * (4 + Math.random() * 14) + (Math.random() - 0.5) * 3,
+                y: m.y - dirY * (4 + Math.random() * 14) + (Math.random() - 0.5) * 3,
+                vx: -dirX * (16 + Math.random() * 24) + (Math.random() - 0.5) * 14,
+                vy: -dirY * (16 + Math.random() * 24) + (Math.random() - 0.5) * 14,
+                life: 0,
+                maxLife: 0.25 + Math.random() * 0.28,
+                r: 0.55 + Math.random() * 0.65,
+              });
+            }
+          }
+
+          // Outer soft atmospheric aura trail
+          const auraGrad = ctx.createLinearGradient(tailX, tailY, m.x, m.y);
+          auraGrad.addColorStop(0, "rgba(0,0,0,0)");
+          auraGrad.addColorStop(0.55, `rgba(${ar}, ${ag}, ${ab}, ${(0.14 * env).toFixed(3)})`);
+          auraGrad.addColorStop(0.88, `rgba(${ar}, ${ag}, ${ab}, ${(0.34 * env).toFixed(3)})`);
+          auraGrad.addColorStop(1, `rgba(${second}, ${(0.45 * env).toFixed(3)})`);
+          ctx.strokeStyle = auraGrad;
+          ctx.lineWidth = m.width * 3.4;
           ctx.lineCap = "round";
           ctx.beginPath();
           ctx.moveTo(tailX, tailY);
-          ctx.lineTo(s.x, s.y);
+          ctx.lineTo(m.x, m.y);
           ctx.stroke();
-          ctx.fillStyle = `rgba(${second},${0.9 * fade})`;
+
+          // Razor-tapered needle core polygon (widest at head, pin-sharp 0px tip at tail)
+          const coreGrad = ctx.createLinearGradient(tailX, tailY, m.x, m.y);
+          coreGrad.addColorStop(0, "rgba(255,255,255,0)");
+          coreGrad.addColorStop(0.45, `rgba(${ar}, ${ag}, ${ab}, ${(0.28 * env).toFixed(3)})`);
+          coreGrad.addColorStop(0.82, `rgba(${second}, ${(0.72 * env).toFixed(3)})`);
+          coreGrad.addColorStop(1, `rgba(255, 255, 255, ${(0.96 * env).toFixed(3)})`);
+          const halfW = m.width * 0.72;
+          ctx.fillStyle = coreGrad;
           ctx.beginPath();
-          ctx.arc(s.x, s.y, 1.5, 0, Math.PI * 2);
+          ctx.moveTo(tailX, tailY);
+          ctx.lineTo(m.x + perpX * halfW, m.y + perpY * halfW);
+          ctx.lineTo(m.x + dirX * 2.5, m.y + dirY * 2.5);
+          ctx.lineTo(m.x - perpX * halfW, m.y - perpY * halfW);
+          ctx.closePath();
           ctx.fill();
-          ctx.restore();
+
+          // Soft radial head halo
+          const haloR = m.width * 7.5;
+          const halo = ctx.createRadialGradient(m.x, m.y, 0, m.x, m.y, haloR);
+          halo.addColorStop(0, `rgba(255, 255, 255, ${(0.9 * env).toFixed(3)})`);
+          halo.addColorStop(0.25, `rgba(${second}, ${(0.55 * env).toFixed(3)})`);
+          halo.addColorStop(0.55, `rgba(${ar}, ${ag}, ${ab}, ${(0.24 * env).toFixed(3)})`);
+          halo.addColorStop(1, "rgba(0,0,0,0)");
+          ctx.fillStyle = halo;
+          ctx.beginPath();
+          ctx.arc(m.x, m.y, haloR, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Delicate 4-point celestial star glint on head
+          const glintLen = m.width * 5.2 * env;
+          ctx.strokeStyle = `rgba(255, 255, 255, ${(0.65 * env).toFixed(3)})`;
+          ctx.lineWidth = 0.75;
+          ctx.beginPath();
+          ctx.moveTo(m.x - glintLen, m.y);
+          ctx.lineTo(m.x + glintLen, m.y);
+          ctx.moveTo(m.x, m.y - glintLen);
+          ctx.lineTo(m.x, m.y + glintLen);
+          ctx.stroke();
         }
+
+        // 3. Update & render subtle trailing stardust sparks
+        for (let i = sparks.length - 1; i >= 0; i--) {
+          const sp = sparks[i];
+          sp.life += dt;
+          if (sp.life >= sp.maxLife) {
+            sparks.splice(i, 1);
+            continue;
+          }
+          sp.x += sp.vx * dt;
+          sp.y += sp.vy * dt;
+          const a = (1 - sp.life / sp.maxLife) * 0.65;
+          ctx.fillStyle = `rgba(${second}, ${a.toFixed(3)})`;
+          ctx.beginPath();
+          ctx.arc(sp.x, sp.y, sp.r * (1 - (sp.life / sp.maxLife) * 0.5), 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        ctx.restore();
       } else if (effect === "fireflies") {
         ctx.save();
         for (const f of fireflies) {
@@ -290,7 +491,7 @@ export function ProfileOverlayFx({
     return (
       <div
         aria-hidden="true"
-        className={`pointer-events-none ${posCls} inset-0 z-[3] overflow-hidden`}
+        className={`pointer-events-none ${posCls} inset-0 z-[2] overflow-hidden`}
         style={{
           opacity,
           backgroundImage: `linear-gradient(${accentColor}26 1px, transparent 1px), linear-gradient(90deg, ${secondaryColor}26 1px, transparent 1px)`,
@@ -306,7 +507,7 @@ export function ProfileOverlayFx({
     <canvas
       ref={canvasRef}
       aria-hidden="true"
-      className={`pointer-events-none ${posCls} inset-0 z-[3] w-full h-full`}
+      className={`pointer-events-none ${posCls} inset-0 z-[2] w-full h-full`}
       style={{ opacity }}
     />
   );

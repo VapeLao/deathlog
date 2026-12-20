@@ -1296,6 +1296,25 @@ export const STUDIO_PHRASES: Record<string, Pair> = {
   "Particles": ["Partículas", "Partículas"],
   "Shooting stars": ["Estrellas fugaces", "Estrelas cadentes"],
   "Stars": ["Estrellas", "Estrelas"],
+  "Shooting": ["Fugaces", "Cadentes"],
+  "Lightning": ["Relámpago", "Relâmpago"],
+  "Glitch": ["Glitch", "Glitch"],
+  "Retro": ["Retro", "Retrô"],
+  "Card effect": ["Efecto de tarjeta", "Efeito do cartão"],
+  "Container effect": ["Efecto del contenedor", "Efeito do contêiner"],
+  "Sparkles overlay": ["Capa de destellos", "Camada de brilhos"],
+  "Animated overlay rendered inside the card behind your content.": [
+    "Capa animada dentro de la tarjeta detrás de tu contenido.",
+    "Camada animada dentro do cartão atrás do seu conteúdo.",
+  ],
+  "Animated surface overlay rendered inside this container.": [
+    "Capa animada dentro de este contenedor.",
+    "Camada animada dentro deste contêiner.",
+  ],
+  "Adds floating white sparkles inside the container.": [
+    "Añade destellos blancos flotantes dentro del contenedor.",
+    "Adiciona brilhos brancos flutuantes dentro do contêiner.",
+  ],
   "Silk ribbon": ["Cinta de seda", "Fita de seda"],
   "Tech grid": ["Cuadrícula tech", "Grade tech"],
   "CRT scanlines": ["Líneas CRT", "Linhas CRT"],
@@ -2367,6 +2386,25 @@ export const STUDIO_PHRASES: Record<string, Pair> = {
     "Solo visible en modo Probar y en tu perfil en vivo.",
     "Visível apenas no modo Testar e no seu perfil ao vivo.",
   ],
+  "Locked by Lyrics Card": ["Bloqueado por Lyrics Card", "Bloqueado pelo Lyrics Card"],
+  "Locked while Lyrics Card is active in /custom": [
+    "Bloqueado mientras Lyrics Card esté activo en /custom",
+    "Bloqueado enquanto o Lyrics Card estiver ativo em /custom",
+  ],
+  "Lyrics Card is active — all Player styles are locked. Change your card design in Custom to unlock.": [
+    "Lyrics Card está activo — todos los estilos del reproductor están bloqueados. Cambia el diseño de tu tarjeta en Personalizar para desbloquearlos.",
+    "O Lyrics Card está ativo — todos os estilos do player estão bloqueados. Mude o design do cartão em Personalizar para desbloquear.",
+  ],
+  "Open Custom": ["Abrir Personalizar", "Abrir Personalizar"],
+  "This song is already in your tracks.": [
+    "Esta canción ya está en tus pistas.",
+    "Esta música já está nas suas faixas.",
+  ],
+  "These songs are already in your tracks.": [
+    "Estas canciones ya están en tus pistas.",
+    "Essas músicas já estão nas suas faixas.",
+  ],
+  "Show less": ["Mostrar menos", "Mostrar menos"],
 };
 
 // Lowercase fallback index built once on module load
@@ -2452,6 +2490,11 @@ const DYNAMIC_RULES: DynamicRule[] = [
     pattern: /^(\d+)\s+tracks?$/i,
     es: (n) => `${n} ${n === "1" ? "pista" : "pistas"}`,
     pt: (n) => `${n} ${n === "1" ? "faixa" : "faixas"}`,
+  },
+  {
+    pattern: /^Show (\d+) more$/i,
+    es: (n) => `Mostrar ${n} más`,
+    pt: (n) => `Mostrar mais ${n}`,
   },
   {
     pattern: /^(\d+)\s+links?$/i,

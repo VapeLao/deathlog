@@ -27,6 +27,33 @@ const FEAT_INLINE_RE = /\s+(?:feat\.?|ft\.?|featuring)\s+.+$/i;
 
 const FILE_EXT_RE = /\.(?:mp3|wav|m4a|ogg|flac|aac|opus|webm)$/i;
 
+/**
+ * Splits concatenated CamelCase / PascalCase handles commonly used on SoundCloud
+ * (e.g. "ChiefKeef" -> "Chief Keef", "PlayboiCarti" -> "Playboi Carti")
+ * while keeping acronyms ("DJ", "GBE", "NWA") intact.
+ */
+export function splitCamelCase(input: string): string {
+  return (input || "")
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+}
+
+/**
+ * Extracts an "Artist - Title" pair from a raw track title when present
+ * (common on SoundCloud reuploads where the uploader channel isn't the real artist).
+ */
+export function extractDashPair(rawTitle: string): { left: string; right: string } | null {
+  const cleaned = (rawTitle || "").trim().replace(FILE_EXT_RE, "").trim();
+  const dashMatch = cleaned.match(/^(.+?)\s+[-–—]\s+(.+)$/);
+  if (!dashMatch) return null;
+  const left = dashMatch[1].replace(JUNK_BRACKET_RE, " ").replace(FEAT_INLINE_RE, "").replace(/\s{2,}/g, " ").trim();
+  const right = dashMatch[2].replace(JUNK_BRACKET_RE, " ").replace(FEAT_INLINE_RE, "").replace(/\s{2,}/g, " ").trim();
+  if (!left || !right) return null;
+  return { left, right };
+}
+
 export function cleanTrackQuery(rawTitle: string, rawArtist: string): {
   title: string;
   artist: string;
@@ -45,6 +72,7 @@ export function cleanTrackQuery(rawTitle: string, rawArtist: string): {
   // Spotify playlist suffixes/prefixes like "Title — Artist" or "Artist - Title"
   if (artist) {
     const lowerArtist = artist.toLowerCase();
+    const compactArtist = lowerArtist.replace(/[^a-z0-9]/g, "");
     const bySuffix = ` by ${lowerArtist}`;
     if (title.toLowerCase().endsWith(bySuffix) && title.length > bySuffix.length) {
       title = title.slice(0, title.length - bySuffix.length).trim();
@@ -53,9 +81,19 @@ export function cleanTrackQuery(rawTitle: string, rawArtist: string): {
     if (dashMatch) {
       const left = dashMatch[1].trim();
       const right = dashMatch[2].trim();
-      if (right.toLowerCase() === lowerArtist || right.toLowerCase().includes(lowerArtist)) {
+      const leftCompact = left.toLowerCase().replace(/[^a-z0-9]/g, "");
+      const rightCompact = right.toLowerCase().replace(/[^a-z0-9]/g, "");
+      if (
+        right.toLowerCase() === lowerArtist ||
+        right.toLowerCase().includes(lowerArtist) ||
+        (compactArtist.length >= 3 && rightCompact === compactArtist)
+      ) {
         title = left;
-      } else if (left.toLowerCase() === lowerArtist || left.toLowerCase().includes(lowerArtist)) {
+      } else if (
+        left.toLowerCase() === lowerArtist ||
+        left.toLowerCase().includes(lowerArtist) ||
+        (compactArtist.length >= 3 && leftCompact === compactArtist)
+      ) {
         title = right;
       }
     }

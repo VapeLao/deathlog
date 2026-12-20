@@ -8,6 +8,7 @@ import { StudioColorPicker } from "@/components/studio/StudioColorPicker";
 import { FontPicker } from "@/components/studio/FontPicker";
 import { StudioSelect } from "@/components/studio/StudioSelect";
 import { FileUploadSlot } from "@/components/admin/FileUploadSlot";
+import { CARD_SURFACE_FX_OPTIONS, type CardSurfaceFxId } from "@/components/profile/CardSurfaceFx";
 
 type Appearance = ProfileConfig["appearance"];
 
@@ -174,7 +175,10 @@ export function ContainerStyleEditor({
     patch.mediaUrl !== undefined ||
     patch.mediaOpacity !== undefined ||
     patch.mediaBlur !== undefined ||
-    patch.mediaDim !== undefined;
+    patch.mediaDim !== undefined ||
+    patch.surfaceFx !== undefined ||
+    patch.surfaceFxOpacity !== undefined ||
+    patch.surfaceFxSparkles !== undefined;
   const update = (patch: Partial<ContainerStyle>) => {
     // A widget without its own style mirrors the main card; adding only a background
     // media must not silently switch the rest of its look to custom defaults.
@@ -210,6 +214,9 @@ export function ContainerStyleEditor({
   const mediaOpacity = v.mediaOpacity ?? 1;
   const mediaBlur = v.mediaBlur ?? 0;
   const mediaDim = v.mediaDim ?? 0.2;
+  const surfaceFx: CardSurfaceFxId = v.surfaceFx ?? "none";
+  const surfaceFxOpacity = v.surfaceFxOpacity ?? 0.45;
+  const surfaceFxSparkles = Boolean(v.surfaceFxSparkles);
 
   const presets: { id: string; label: string; patch: Partial<ContainerStyle> }[] = [
     { id: "glass", label: "Glass", patch: { opacity: 0.62, blur: 22, borderOpacity: 0.11 } },
@@ -396,6 +403,51 @@ export function ContainerStyleEditor({
             )}
           </div>
         )}
+
+        <div className="py-4 space-y-3">
+          <div className="min-w-0">
+            <div className="text-[13px] font-semibold text-white">Container effect</div>
+            <p className="text-[12px] text-zinc-500 mt-0.5">
+              Animated surface overlay rendered inside this container.
+            </p>
+          </div>
+          <div className="grid grid-cols-4 gap-1.5">
+            {CARD_SURFACE_FX_OPTIONS.map((fx) => {
+              const active = surfaceFx === fx.id;
+              return (
+                <button
+                  key={fx.id}
+                  type="button"
+                  onClick={() => update({ surfaceFx: fx.id })}
+                  className={`px-2 py-1.5 rounded-xl text-[11px] font-medium border transition cursor-pointer ${
+                    active
+                      ? "bg-white text-black border-white font-semibold"
+                      : "dl-studio-subcard text-zinc-300 hover:text-white hover:border-white/25"
+                  }`}
+                >
+                  {fx.label}
+                </button>
+              );
+            })}
+          </div>
+          <SwitchRow
+            title="Sparkles overlay"
+            desc="Adds floating white sparkles inside the container."
+            checked={surfaceFxSparkles}
+            onChange={(next) => update({ surfaceFxSparkles: next })}
+          />
+          {(surfaceFx !== "none" || surfaceFxSparkles) && (
+            <Slider
+              label="Effect opacity"
+              value={Math.round(surfaceFxOpacity * 100)}
+              min={10}
+              max={100}
+              step={5}
+              display={`${Math.round(surfaceFxOpacity * 100)}%`}
+              onChange={(n) => update({ surfaceFxOpacity: n / 100 })}
+            />
+          )}
+        </div>
 
         <SwitchRow
           title="Accent Glow"

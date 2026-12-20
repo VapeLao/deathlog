@@ -89,6 +89,17 @@ function ensureGlobalMessageListener() {
       const late = entry.callbacks.__LATE_BINDING__ ?? [];
       entry.callbacks.__LATE_BINDING__ = [];
       for (const fn of late) fn();
+      // Re-register persistent listeners when READY fires again after widget.load()
+      for (const evName of Object.keys(entry.callbacks)) {
+        if (
+          evName !== SC_WIDGET_EVENTS.READY &&
+          evName !== "__LATE_BINDING__" &&
+          !GETTER_METHODS.has(evName) &&
+          (entry.callbacks[evName]?.length ?? 0) > 0
+        ) {
+          postToIframe(entry.iframe, "addEventListener", evName);
+        }
+      }
     }
 
     const list = entry.callbacks[method] ?? [];
@@ -183,6 +194,11 @@ function createSCWidget(iframe: HTMLIFrameElement): SCWidgetInstance {
       postToIframe(iframe, "isPaused", null);
     },
     load(url, options = {}) {
+      entry.isReady = false;
+      const { callback, ...rest } = options as Record<string, unknown> & { callback?: () => void };
+      if (typeof callback === "function") {
+        addCb(SC_WIDGET_EVENTS.READY, () => callback());
+      }
       postToIframe(iframe, "load", {
         url: normalizeSoundCloudUrl(url),
         hide_related: true,
@@ -196,7 +212,7 @@ function createSCWidget(iframe: HTMLIFrameElement): SCWidgetInstance {
         download: false,
         visual: false,
         single_active: false,
-        ...options,
+        ...rest,
       });
     },
   };

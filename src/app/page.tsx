@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { getAuthenticatedMember } from "@/lib/member-auth";
-import { getPublicPlatformStats } from "@/lib/member-store";
+import { getPublicPlatformStats, getShowcaseProfiles } from "@/lib/member-store";
 import { LandingExperience } from "@/components/landing/LandingExperience";
 
 export const dynamic = "force-dynamic";
@@ -24,14 +24,18 @@ export const metadata: Metadata = {
 };
 
 export default async function HomePage() {
-  const [stats, member] = await Promise.all([
+  const [stats, member, showcaseProfiles] = await Promise.all([
     getPublicPlatformStats(),
     getAuthenticatedMember(),
+    getShowcaseProfiles(12),
   ]);
   return (
     <LandingExperience
       ownerUsername={stats.ownerUsername}
       isSignedIn={Boolean(member)}
+      showcaseProfiles={showcaseProfiles}
+      totalUsers={stats.totalUsers}
+      totalViews={stats.totalViews}
     />
   );
 }

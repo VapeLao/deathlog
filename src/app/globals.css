@@ -3140,3 +3140,176 @@ a.dl-studio-subcard:active {
     padding: 0;
   }
 }
+
+/* ============================================================
+   Card Surface FX Animations (GPU compositor-only)
+   ============================================================ */
+@keyframes dlCardFxTwinkle {
+  0%, 100% {
+    opacity: 0.2;
+    transform: scale(0.8);
+  }
+  50% {
+    opacity: 0.95;
+    transform: scale(1.25);
+  }
+}
+
+@keyframes dlCardFxMeteor {
+  0% {
+    opacity: 0;
+    transform: rotate(-34deg) translate3d(60px, 0, 0) scaleX(0.45);
+  }
+  12% {
+    opacity: 0.95;
+    transform: rotate(-34deg) translate3d(0px, 0, 0) scaleX(1);
+  }
+  32% {
+    opacity: 0;
+    transform: rotate(-34deg) translate3d(-150px, 0, 0) scaleX(0.7);
+  }
+  100% {
+    opacity: 0;
+    transform: rotate(-34deg) translate3d(-150px, 0, 0) scaleX(0.7);
+  }
+}
+
+@keyframes dlCardFxGlitchBar {
+  0%, 86%, 100% {
+    opacity: 0;
+    transform: translate3d(0, 12%, 0);
+  }
+  88% {
+    opacity: 0.7;
+    transform: translate3d(0, 28%, 0);
+  }
+  91% {
+    opacity: 0.25;
+    transform: translate3d(0, 68%, 0);
+  }
+  95% {
+    opacity: 0.6;
+    transform: translate3d(0, 44%, 0);
+  }
+}
+
+@keyframes dlCardFxCrtScan {
+  0% {
+    transform: translate3d(0, -120%, 0);
+  }
+  100% {
+    transform: translate3d(0, 820%, 0);
+  }
+}
+
+.dl-cardfx-twinkle {
+  animation: dlCardFxTwinkle 3.4s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.dl-cardfx-meteor {
+  animation: dlCardFxMeteor 5.2s cubic-bezier(0.22, 0.61, 0.36, 1) infinite;
+  will-change: transform, opacity;
+}
+
+.dl-cardfx-glitch-bar {
+  animation: dlCardFxGlitchBar 4.4s steps(2, end) infinite;
+  will-change: transform, opacity;
+}
+
+.dl-cardfx-crt-scan {
+  animation: dlCardFxCrtScan 6.5s linear infinite;
+  will-change: transform;
+}
+
+/* ============================================================
+   Landing 3D Diagonal Showcase Wall & Marquee Lanes
+   ============================================================ */
+@keyframes dlShowcaseMarqueeLeft {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+@keyframes dlShowcaseMarqueeRight {
+  0% {
+    transform: translate3d(-50%, 0, 0);
+  }
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.dl-showcase-lane-left {
+  animation: dlShowcaseMarqueeLeft 46s linear infinite;
+  will-change: transform;
+}
+
+.dl-showcase-lane-right {
+  animation: dlShowcaseMarqueeRight 52s linear infinite;
+  will-change: transform;
+}
+
+.dl-showcase-lane-slow {
+  animation: dlShowcaseMarqueeLeft 60s linear infinite;
+  will-change: transform;
+}
+
+/* Pause ONLY the lane currently under the pointer; other lanes continue drifting smoothly */
+.dl-showcase-lane-left:hover,
+.dl-showcase-lane-right:hover,
+.dl-showcase-lane-slow:hover {
+  animation-play-state: paused;
+}
+
+/* Outer card hit-box stays stationary so moving across cards never oscillates hover state */
+.dl-showcase-card-3d {
+  position: relative;
+  transform: translate3d(0, 0, 0);
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.dl-showcase-card-3d:hover {
+  z-index: 20;
+}
+
+/* Inner visual surface lifts smoothly without shifting the parent hit-box or causing subpixel jitter */
+.dl-showcase-card-inner {
+  transform: translate3d(0, 0, 0);
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  transition:
+    transform 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 240ms ease,
+    box-shadow 280ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+
+.dl-showcase-card-3d:hover .dl-showcase-card-inner {
+  transform: translate3d(0, -6px, 0);
+  border-color: rgba(255, 255, 255, 0.36);
+  box-shadow:
+    0 32px 68px -18px rgba(0, 0, 0, 0.96),
+    0 0 34px -10px rgba(255, 255, 255, 0.2),
+    inset 0 1px 0 rgba(255, 255, 255, 0.26);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dl-cardfx-twinkle,
+  .dl-cardfx-meteor,
+  .dl-cardfx-glitch-bar,
+  .dl-cardfx-crt-scan,
+  .dl-showcase-lane-left,
+  .dl-showcase-lane-right,
+  .dl-showcase-lane-slow {
+    animation: none !important;
+  }
+  .dl-showcase-card-3d:hover .dl-showcase-card-inner {
+    transform: none;
+  }
+}
+

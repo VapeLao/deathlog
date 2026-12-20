@@ -8,6 +8,7 @@ import {
   clearMemberLoginLockout,
   createMemberSession,
   getAuthenticatedMember,
+  LOCAL_LOGOUT_COOKIE_NAME,
   MEMBER_COOKIE_PATH,
   MEMBER_SESSION_COOKIE_NAME,
   recordFailedMemberLogin,
@@ -116,16 +117,26 @@ export async function POST(req: NextRequest) {
     const member = auth.member;
     await clearMemberLoginLockout(ip, cleanUsername);
     const rawToken = await createMemberSession(member.id, req.headers.get("user-agent") ?? "");
+    const isHttps =
+      req.headers.get("x-forwarded-proto")?.split(",")[0]?.trim() === "https" ||
+      process.env.NODE_ENV === "production";
     const res = NextResponse.json(
       { ok: true, username: member.username, profileSlug: member.profileSlug },
       { headers: NO_STORE }
     );
     res.cookies.set(MEMBER_SESSION_COOKIE_NAME, rawToken, {
       httpOnly: true,
-      sameSite: "lax",
-      secure: process.env.NODE_ENV === "production",
+      sameSite: isHttps ? "none" : "lax",
+      secure: isHttps,
       path: MEMBER_COOKIE_PATH,
       maxAge: 14 * 86400,
+    });
+    res.cookies.set(LOCAL_LOGOUT_COOKIE_NAME, "", {
+      httpOnly: true,
+      sameSite: isHttps ? "none" : "lax",
+      secure: isHttps,
+      path: MEMBER_COOKIE_PATH,
+      maxAge: 0,
     });
     return res;
   }
@@ -190,11 +201,14 @@ export async function POST(req: NextRequest) {
     }
     await revokeAllMemberSessions(member.id);
     await deleteMemberAccount(member.id);
+    const isHttps =
+      req.headers.get("x-forwarded-proto")?.split(",")[0]?.trim() === "https" ||
+      process.env.NODE_ENV === "production";
     const res = NextResponse.json({ ok: true }, { headers: NO_STORE });
     res.cookies.set(MEMBER_SESSION_COOKIE_NAME, "", {
       httpOnly: true,
-      sameSite: "lax",
-      secure: process.env.NODE_ENV === "production",
+      sameSite: isHttps ? "none" : "lax",
+      secure: isHttps,
       path: MEMBER_COOKIE_PATH,
       maxAge: 0,
     });

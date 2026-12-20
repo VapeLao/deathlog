@@ -81,12 +81,12 @@ import {
   MusicPlayerStyleGrid,
   MusicPositionGrid,
 } from "@/components/studio/CustomizePreviews";
-import { InterfaceStudio } from "@/components/studio/InterfaceStudio";
 import { CustomCanvasStudio } from "@/components/studio/CustomCanvasStudio";
 import { AutoLivePreviewDock } from "@/components/studio/StudioPreviewAndAccordions";
 import { CommandPaletteModal, ProfileWidgetModal } from "@/components/studio/StudioModals";
 import { parseMusicEmbedUrl } from "@/lib/music-embed";
-import { useStudioLang } from "@/lib/studio-i18n";
+import { translateStudioText, useStudioLang } from "@/lib/studio-i18n";
+import { StudioI18nBridge } from "@/components/studio/StudioI18nBridge";
 import type {
   DiscordLinkCodeInfo,
   MemberReferralSummary,
@@ -130,7 +130,6 @@ export type MemberSectionTabId =
   | "overview"
   | "badges"
   | "security"
-  | "interface"
   | "custom"
   | "music"
   | "metadata"
@@ -144,7 +143,6 @@ const MEMBER_TAB_META: Record<MemberSectionTabId, { path: string; section: strin
   overview: { path: "/analytics", section: "analytics" },
   badges: { path: "/badges", section: "badges" },
   security: { path: "/settings", section: "settings" },
-  interface: { path: "/interface", section: "interface" },
   custom: { path: "/Custom", section: "Custom" },
   music: { path: "/music", section: "music" },
   metadata: { path: "/metadata", section: "metadata" },
@@ -158,12 +156,12 @@ const PATH_TO_MEMBER_TAB: Record<string, MemberSectionTabId> = {
   "/analytics": "overview",
   "/badges": "badges",
   "/settings": "security",
-  "/interface": "interface",
+  "/interface": "custom",
   "/custom": "custom",
   "/Custom": "custom",
-  "/profile": "interface",
-  "/colors": "interface",
-  "/background": "interface",
+  "/profile": "custom",
+  "/colors": "custom",
+  "/background": "custom",
   "/music": "music",
   "/metadata": "metadata",
   "/widgets": "widgets",
@@ -175,7 +173,6 @@ const ELEVATED_CARD_TABS = new Set<TabId>([
   "overview",
   "badges",
   "security",
-  "interface",
   "custom",
   "music",
   "socials",
@@ -220,7 +217,7 @@ const TABS: {
   icon: React.ComponentType<{ className?: string }>;
 }[] = [
   { id: "overview", label: "Overview", group: "Dashboard", color: "#0A84FF", icon: BarChart3 },
-  { id: "interface", label: "Interface", group: "Design", color: "#FF9F0A", icon: Layers },
+  { id: "custom", label: "Custom", group: "Design", color: "#FF9F0A", icon: Palette },
   { id: "socials", label: "Social Links", group: "Content", color: "#64D2FF", icon: Link2 },
   { id: "badges", label: "Badges", group: "Content", color: "#FF375F", icon: Award },
   { id: "discord", label: "Discord Live", group: "Content", color: "#5865F2", icon: DiscordNavIcon },
@@ -422,7 +419,9 @@ export function AdminWorkspace(initial: BootstrapProps) {
   const apiBase = initial.apiBase ?? "/studio/api";
   const visibleTabs = isOwner ? TABS : TABS.filter((t) => t.id !== "friends");
 
-  const { t } = useStudioLang();
+  const { lang, t } = useStudioLang();
+  const langRef = useRef(lang);
+  langRef.current = lang;
   const [config, setConfig] = useState<ProfileConfig>(initial.draft);
   const [savedSnapshot, setSavedSnapshot] = useState<ProfileConfig>(initial.draft);
   const configRef = useRef(config);
@@ -432,7 +431,7 @@ export function AdminWorkspace(initial: BootstrapProps) {
   const autoSaveInFlightRef = useRef(false);
   const autoSaveQueuedRef = useRef(false);
   const autoSaveAbortRef = useRef<AbortController | null>(null);
-  const [tab, setTab] = useState<TabId>(initial.initialTab ?? (isOwner ? "interface" : "home"));
+  const [tab, setTab] = useState<TabId>(initial.initialTab ?? (isOwner ? "custom" : "home"));
   const [publishedVersion, setPublishedVersion] = useState(initial.publishedVersion);
   const hydratedEmbedUrlsRef = useRef<Set<string>>(new Set());
 
@@ -645,8 +644,9 @@ export function AdminWorkspace(initial: BootstrapProps) {
   };
 
   const notify = (msg: string, kind: "ok" | "err" = "ok") => {
-    setToast({ msg, kind });
-    setTimeout(() => setToast((cur) => (cur?.msg === msg ? null : cur)), 3200);
+    const localized = translateStudioText(langRef.current, msg);
+    setToast({ msg: localized, kind });
+    setTimeout(() => setToast((cur) => (cur?.msg === localized ? null : cur)), 3200);
   };
 
   const handleAutoSaveChange = (next: boolean) => {
@@ -1018,6 +1018,7 @@ export function AdminWorkspace(initial: BootstrapProps) {
       data-studio-theme={isOwner ? "mono" : "crimson"}
       className={`min-h-screen ${isOwner ? "bg-black" : "bg-[#09090B] lg:h-screen lg:overflow-hidden"} text-[#f5f5f7] flex flex-col`}
     >
+      <StudioI18nBridge lang={lang} />
       {/* Subtle Ambient Sheen (Owner only; Member dashboard stays clean matte obsidian) */}
       {isOwner && (
         <div
@@ -1257,7 +1258,6 @@ export function AdminWorkspace(initial: BootstrapProps) {
                 </div>
                 {(
                   [
-                    { id: "interface", label: t.colorsGlass, icon: Layers },
                     { id: "custom", label: "Custom", icon: Palette },
                     { id: "music", label: t.musicPlayer, icon: Headphones },
                     { id: "widgets", label: "Widgets", icon: LayoutGrid },
@@ -1438,7 +1438,6 @@ export function AdminWorkspace(initial: BootstrapProps) {
               {(
                 [
                   { id: "home", label: "Overview", icon: LayoutDashboard },
-                  { id: "interface", label: "Interface", icon: Layers },
                   { id: "custom", label: "Custom", icon: Palette },
                   { id: "music", label: "Music", icon: Disc3 },
                   { id: "widgets", label: "Widgets", icon: LayoutGrid },
@@ -1536,7 +1535,6 @@ export function AdminWorkspace(initial: BootstrapProps) {
                   type="button"
                   onClick={() => setCustomizeMenuOpen((o) => !o)}
                   className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-[12px] font-medium transition-colors cursor-pointer focus:outline-none ${
-                    tab === "interface" ||
                     tab === "custom" ||
                     tab === "music" ||
                     tab === "widgets" ||
@@ -1557,7 +1555,6 @@ export function AdminWorkspace(initial: BootstrapProps) {
                   <div className="mt-1 space-y-0.5">
                     {(
                       [
-                        { id: "interface", label: t.colorsGlass, icon: Layers },
                         { id: "custom", label: "Custom", icon: Palette },
                         { id: "music", label: t.musicPlayer, icon: Headphones },
                         { id: "widgets", label: "Widgets", icon: LayoutGrid },
@@ -1702,12 +1699,12 @@ export function AdminWorkspace(initial: BootstrapProps) {
           className={`flex-1 min-w-0 overflow-y-auto dl-panel-enter ${
             isOwner
               ? "p-4 sm:p-6"
-              : tab === "interface" || tab === "custom"
+              : tab === "custom"
                 ? "p-3 sm:p-4 lg:px-4 lg:py-3 xl:h-full xl:overflow-hidden"
                 : "p-5 sm:p-8 lg:px-10 lg:py-8 lg:h-full"
           } ${!isOwner && tab === "overview" ? "no-scrollbar" : ""} ${
             !isOwner && dirty && !autoSave
-              ? tab === "interface" || tab === "custom"
+              ? tab === "custom"
                 ? "pb-20 xl:pb-3"
                 : "pb-24"
               : ""
@@ -2177,37 +2174,19 @@ export function AdminWorkspace(initial: BootstrapProps) {
               totalViews={initial.analytics.totalViews}
               discordVerified={discordVerified}
               discordAvatarUrl={discordAvatarUrl}
+              discordUsername={discordUsername}
+              discordInGuild={discordInGuild}
+              onConnectDiscord={() => selectTab("security")}
+              notify={notify}
               hasPremium={hasPremium}
               isOwner={ownerTrackingAccount}
+              canEditOwnerExtras={isOwner}
               memberOfficialBadges={memberOfficialBadges}
               memberHiddenBadges={memberHiddenBadges}
               dirty={dirty}
               saving={saving}
               autoSave={autoSave}
               onSave={handleSaveDraft}
-            />
-          )}
-
-          {tab === "interface" && (
-            <InterfaceStudio
-              config={config}
-              patch={patch}
-              isOwner={isOwner}
-              canEditOwnerTracking={ownerTrackingAccount}
-              hasPremium={hasPremium}
-              apiBase={apiBase}
-              totalViews={initial.analytics.totalViews}
-              profileSlug={initial.lockedSlug || config.profile.username}
-              lockedSlug={initial.lockedSlug}
-              onUploaded={(a) => setAssets((prev) => [a, ...prev])}
-              notify={notify}
-              tagDraft={tagDraft}
-              setTagDraft={setTagDraft}
-              discordVerified={discordVerified}
-              discordAvatarUrl={discordAvatarUrl}
-              discordUsername={discordUsername}
-              discordInGuild={discordInGuild}
-              onConnectDiscord={() => selectTab("security")}
             />
           )}
 
@@ -3595,6 +3574,10 @@ export function AdminWorkspace(initial: BootstrapProps) {
               profileSlug={initial.lockedSlug || config.profile.username}
               displayName={config.profile.displayName}
               onDisplayNameChange={(displayName) => patch((p) => ({ ...p, profile: { ...p.profile, displayName } }))}
+              avatarUrl={config.profile.avatarUrl}
+              onAvatarChange={(avatarUrl) => patch((p) => ({ ...p, profile: { ...p.profile, avatarUrl } }))}
+              apiBase={apiBase}
+              onUploaded={(asset) => setAssets((prev) => [asset, ...prev])}
               uid={initial.memberUid ?? 2}
               initialEmail={initial.memberEmail ?? ""}
               oauthProvider={initial.memberOauthProvider ?? ""}
@@ -4052,20 +4035,8 @@ export function AdminWorkspace(initial: BootstrapProps) {
       )}
 
       {/* Auto-Activating Live Profile Preview Dock (opens automatically when modifying settings) */}
-      {!isOwner && tab === "interface" ? (
-        <div className="xl:hidden">
-          <AutoLivePreviewDock
-            config={config}
-            editTick={editTick}
-            dirty={dirty && !autoSave}
-            totalViews={initial.analytics.totalViews}
-            profileSlug={initial.lockedSlug}
-            previewApiBase={apiBase}
-            onOpenFullPreview={() => setMobilePreviewOpen(true)}
-          />
-        </div>
-      ) : !isOwner &&
-        ["music", "widgets", "socials", "badges", "metadata"].includes(tab) ? (
+      {!isOwner &&
+      ["music", "widgets", "socials", "badges", "metadata"].includes(tab) ? (
         <AutoLivePreviewDock
           config={config}
           editTick={editTick}

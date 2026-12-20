@@ -26,7 +26,7 @@ import { AccountInviteFriendsCard } from "@/components/studio/AccountInviteFrien
 type StudioTabTarget =
   | "home"
   | "overview"
-  | "interface"
+  | "custom"
   | "widgets"
   | "discord"
   | "socials"
@@ -90,7 +90,7 @@ export function MemberOverviewPanel({
       label: "Add an avatar",
       hint: hasAvatar ? "Avatar active" : "Upload an image or GIF",
       done: hasAvatar,
-      target: "interface",
+      target: "custom",
       icon: User,
     },
     {
@@ -98,7 +98,7 @@ export function MemberOverviewPanel({
       label: "Style & background",
       hint: hasBackground ? "Backdrop configured" : "Add media or custom colors",
       done: hasBackground,
-      target: "interface",
+      target: "custom",
       icon: ImageIcon,
     },
     {
@@ -116,7 +116,7 @@ export function MemberOverviewPanel({
       label: "Add a short bio",
       hint: hasBio ? "Bio saved" : "Tell visitors who you are",
       done: hasBio,
-      target: "interface",
+      target: "custom",
       icon: Pencil,
     },
   ];
@@ -187,10 +187,10 @@ export function MemberOverviewPanel({
     target: StudioTabTarget;
   }[] = [
     {
-      label: "Customize interface",
-      description: "Profile, layout, colors & FX",
+      label: "Customize profile",
+      description: "Layout, colors, background & FX",
       icon: Pencil,
-      target: "interface",
+      target: "custom",
     },
     {
       label: "Widgets",

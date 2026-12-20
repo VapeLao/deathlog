@@ -1,8 +1,7 @@
-import { accountPageMetadata, renderAccountPage } from "@/lib/render-account-page";
+import { redirect } from "next/navigation";
 
 export const dynamic = "force-dynamic";
-export const metadata = accountPageMetadata("interface");
 
 export default function InterfacePage() {
-  return renderAccountPage("interface");
+  redirect("/custom");
 }

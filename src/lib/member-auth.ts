@@ -1,12 +1,150 @@
 import crypto from "crypto";
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { getDb } from "./db";
 import { hashPassword, timingSafeStringEqual, verifyPassword } from "./auth";
+import { DEFAULT_PROFILE_CONFIG } from "./types";
 
 export const MEMBER_SESSION_COOKIE_NAME = "deathlog_member_session";
+export const LOCAL_LOGOUT_COOKIE_NAME = "deathlog_local_logged_out";
 export const MEMBER_COOKIE_PATH = "/";
 const MEMBER_SESSION_TTL_DAYS = 14;
 const DUMMY_SALT = "a9b8c7d6e5f403122334455667788990";
+
+const LOCAL_FOUNDER_USERNAME = "founder";
+const LOCAL_FOUNDER_SLUG = "founder";
+const LOCAL_FOUNDER_EMAIL = "founder@deathlog.local";
+const LOCAL_FOUNDER_PASSWORD = process.env.LOCAL_FOUNDER_PASSWORD || "deathlog123";
+const LOCAL_FOUNDER_BADGES = [
+  "founder",
+  "early",
+  "staff",
+  "developer",
+  "donor",
+  "booster",
+  "verified",
+  "recruiter",
+  "christmas",
+  "iphone",
+  "android",
+];
+
+let localFounderSeedPromise: Promise<AuthenticatedMember | null> | null = null;
+
+function isLocalPreviewDb(): boolean {
+  return process.env.NODE_ENV !== "production" && !process.env.DATABASE_URL?.trim();
+}
+
+async function ensureLocalFounderMember(): Promise<AuthenticatedMember | null> {
+  if (!isLocalPreviewDb()) return null;
+  if (!localFounderSeedPromise) {
+    localFounderSeedPromise = (async () => {
+      const db = await getDb();
+
+      const ownerCheck = await db.query<{ id: number }>("SELECT id FROM owner_account WHERE id = 1");
+      if (ownerCheck.rows.length === 0) {
+        const { hash, salt } = await hashPassword(LOCAL_FOUNDER_PASSWORD);
+        await db.query(
+          `INSERT INTO owner_account (id, username, password_hash, password_salt)
+           VALUES (1, $1, $2, $3)
+           ON CONFLICT (id) DO NOTHING`,
+          [LOCAL_FOUNDER_USERNAME, hash, salt]
+        );
+      }
+
+      const existing = await db.query<{
+        id: string;
+        username: string;
+        profile_slug: string;
+        plan: string;
+        max_storage_mb: number;
+      }>(
+        `SELECT id, username, profile_slug, plan, max_storage_mb
+         FROM member_accounts
+         WHERE LOWER(username) = $1 OR LOWER(profile_slug) = $2
+         LIMIT 1`,
+        [LOCAL_FOUNDER_USERNAME, LOCAL_FOUNDER_SLUG]
+      );
+
+      let row = existing.rows[0];
+      if (!row) {
+        const memberId = `mem_${crypto.randomBytes(8).toString("hex")}`;
+        const { hash, salt } = await hashPassword(LOCAL_FOUNDER_PASSWORD);
+        const uidOneRes = await db.query<{ id: string }>(
+          "SELECT id FROM member_accounts WHERE uid = 1 LIMIT 1"
+        );
+        let nextUid = 1;
+        if (uidOneRes.rows.length > 0) {
+          const maxRes = await db.query<{ next_uid: number }>(
+            "SELECT COALESCE(MAX(uid), 0) + 1 AS next_uid FROM member_accounts"
+          );
+          nextUid = Number(maxRes.rows[0]?.next_uid || 1);
+        }
+
+        const founderConfig = {
+          ...DEFAULT_PROFILE_CONFIG,
+          profile: {
+            ...DEFAULT_PROFILE_CONFIG.profile,
+            username: LOCAL_FOUNDER_USERNAME,
+            displayName: "Founder",
+            bio: "DEATHLOG Local Founder Profile",
+            statusText: "Building locally",
+            statusDot: "online" as const,
+          },
+        };
+
+        await db.query(
+          `INSERT INTO member_accounts (
+             id, uid, username, profile_slug, email, password_hash, password_salt,
+             is_active, is_banned, plan, staff_role, max_storage_mb,
+             official_badges, hidden_badges,
+             discord_verified, discord_verified_id, discord_username, discord_in_guild, discord_connected_at,
+             draft_config, published_config
+           ) VALUES (
+             $1, $2, $3, $4, $5, $6, $7,
+             TRUE, FALSE, 'premium', 'founder', 500,
+             $8::jsonb, '[]'::jsonb,
+             TRUE, '100000000000000001', $9, TRUE, NOW(),
+             $10::jsonb, $10::jsonb
+           )`,
+          [
+            memberId,
+            nextUid,
+            LOCAL_FOUNDER_USERNAME,
+            LOCAL_FOUNDER_SLUG,
+            LOCAL_FOUNDER_EMAIL,
+            hash,
+            salt,
+            JSON.stringify(LOCAL_FOUNDER_BADGES),
+            LOCAL_FOUNDER_USERNAME,
+            JSON.stringify(founderConfig),
+          ]
+        );
+
+        row = {
+          id: memberId,
+          username: LOCAL_FOUNDER_USERNAME,
+          profile_slug: LOCAL_FOUNDER_SLUG,
+          plan: "premium",
+          max_storage_mb: 500,
+        };
+      }
+
+      const effectivePlan: "free" | "premium" = row.plan === "premium" ? "premium" : "free";
+      return {
+        id: row.id,
+        username: row.username,
+        profileSlug: row.profile_slug,
+        plan: effectivePlan,
+        maxStorageMb: Math.max(1, Number(row.max_storage_mb || 25)),
+      };
+    })().catch((err) => {
+      localFounderSeedPromise = null;
+      console.error("[deathlog] Failed to ensure local founder account:", err);
+      return null;
+    });
+  }
+  return localFounderSeedPromise;
+}
 
 function sha256(input: string): string {
   return crypto.createHash("sha256").update(input).digest("hex");
@@ -28,6 +166,9 @@ export async function authenticateMember(
   username: string,
   password: string
 ): Promise<MemberAuthResult> {
+  if (isLocalPreviewDb()) {
+    await ensureLocalFounderMember();
+  }
   const cleanUser = username.trim().replace(/^@+/, "").toLowerCase();
   const db = await getDb();
   const res = await db.query<{
@@ -94,13 +235,24 @@ export async function createMemberSession(memberId: string, userAgent = ""): Pro
     [tokenHash, memberId, userAgent.slice(0, 240), expiresAt]
   );
 
+  const hdrs = await headers();
+  const isHttps =
+    hdrs.get("x-forwarded-proto")?.split(",")[0]?.trim() === "https" ||
+    process.env.NODE_ENV === "production";
   const jar = await cookies();
   jar.set(MEMBER_SESSION_COOKIE_NAME, rawToken, {
     httpOnly: true,
-    sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
+    sameSite: isHttps ? "none" : "lax",
+    secure: isHttps,
     path: MEMBER_COOKIE_PATH,
     maxAge: MEMBER_SESSION_TTL_DAYS * 86400,
+  });
+  jar.set(LOCAL_LOGOUT_COOKIE_NAME, "", {
+    httpOnly: true,
+    sameSite: isHttps ? "none" : "lax",
+    secure: isHttps,
+    path: MEMBER_COOKIE_PATH,
+    maxAge: 0,
   });
 
   return rawToken;
@@ -109,34 +261,42 @@ export async function createMemberSession(memberId: string, userAgent = ""): Pro
 export async function getAuthenticatedMember(): Promise<AuthenticatedMember | null> {
   const jar = await cookies();
   const raw = jar.get(MEMBER_SESSION_COOKIE_NAME)?.value;
-  if (!raw) return null;
 
-  const db = await getDb();
-  const res = await db.query<{
-    id: string;
-    username: string;
-    profile_slug: string;
-    plan: string;
-    max_storage_mb: number;
-  }>(
-    `SELECT m.id, m.username, m.profile_slug, m.plan, m.max_storage_mb
-     FROM member_sessions s
-     JOIN member_accounts m ON m.id = s.member_id
-     WHERE s.token_hash = $1 AND s.expires_at > NOW() AND m.is_active = TRUE AND m.is_banned = FALSE
-     LIMIT 1`,
-    [sha256(raw)]
-  );
+  if (raw) {
+    const db = await getDb();
+    const res = await db.query<{
+      id: string;
+      username: string;
+      profile_slug: string;
+      plan: string;
+      max_storage_mb: number;
+    }>(
+      `SELECT m.id, m.username, m.profile_slug, m.plan, m.max_storage_mb
+       FROM member_sessions s
+       JOIN member_accounts m ON m.id = s.member_id
+       WHERE s.token_hash = $1 AND s.expires_at > NOW() AND m.is_active = TRUE AND m.is_banned = FALSE
+       LIMIT 1`,
+      [sha256(raw)]
+    );
 
-  const row = res.rows[0];
-  if (!row) return null;
-  const effectivePlan = row.plan === "premium" ? "premium" : "free";
-  return {
-    id: row.id,
-    username: row.username,
-    profileSlug: row.profile_slug,
-    plan: effectivePlan,
-    maxStorageMb: effectivePlan === "premium" ? 25 : 10,
-  };
+    const row = res.rows[0];
+    if (row) {
+      const effectivePlan = row.plan === "premium" ? "premium" : "free";
+      return {
+        id: row.id,
+        username: row.username,
+        profileSlug: row.profile_slug,
+        plan: effectivePlan,
+        maxStorageMb: effectivePlan === "premium" ? 25 : 10,
+      };
+    }
+  }
+
+  if (isLocalPreviewDb() && jar.get(LOCAL_LOGOUT_COOKIE_NAME)?.value !== "1") {
+    return ensureLocalFounderMember();
+  }
+
+  return null;
 }
 
 export async function revokeCurrentMemberSession(): Promise<void> {
@@ -146,26 +306,52 @@ export async function revokeCurrentMemberSession(): Promise<void> {
     const db = await getDb();
     await db.query("DELETE FROM member_sessions WHERE token_hash = $1", [sha256(raw)]);
   }
+  const hdrs = await headers();
+  const isHttps =
+    hdrs.get("x-forwarded-proto")?.split(",")[0]?.trim() === "https" ||
+    process.env.NODE_ENV === "production";
   jar.set(MEMBER_SESSION_COOKIE_NAME, "", {
     httpOnly: true,
-    sameSite: "strict",
-    secure: process.env.NODE_ENV === "production",
+    sameSite: isHttps ? "none" : "lax",
+    secure: isHttps,
     path: MEMBER_COOKIE_PATH,
     maxAge: 0,
   });
+  if (isLocalPreviewDb()) {
+    jar.set(LOCAL_LOGOUT_COOKIE_NAME, "1", {
+      httpOnly: true,
+      sameSite: isHttps ? "none" : "lax",
+      secure: isHttps,
+      path: MEMBER_COOKIE_PATH,
+      maxAge: MEMBER_SESSION_TTL_DAYS * 86400,
+    });
+  }
 }
 
 export async function revokeAllMemberSessions(memberId: string): Promise<void> {
   const db = await getDb();
   await db.query("DELETE FROM member_sessions WHERE member_id = $1", [memberId]);
+  const hdrs = await headers();
+  const isHttps =
+    hdrs.get("x-forwarded-proto")?.split(",")[0]?.trim() === "https" ||
+    process.env.NODE_ENV === "production";
   const jar = await cookies();
   jar.set(MEMBER_SESSION_COOKIE_NAME, "", {
     httpOnly: true,
-    sameSite: "strict",
-    secure: process.env.NODE_ENV === "production",
+    sameSite: isHttps ? "none" : "lax",
+    secure: isHttps,
     path: MEMBER_COOKIE_PATH,
     maxAge: 0,
   });
+  if (isLocalPreviewDb()) {
+    jar.set(LOCAL_LOGOUT_COOKIE_NAME, "1", {
+      httpOnly: true,
+      sameSite: isHttps ? "none" : "lax",
+      secure: isHttps,
+      path: MEMBER_COOKIE_PATH,
+      maxAge: MEMBER_SESSION_TTL_DAYS * 86400,
+    });
+  }
 }
 
 export async function updateMemberPassword(

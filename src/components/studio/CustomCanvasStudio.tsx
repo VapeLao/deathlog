@@ -86,7 +86,7 @@ import { LiveActivityStrip } from "@/components/profile/LiveActivityStrip";
 import { useDiscordLive } from "@/lib/use-discord-live";
 import { ProfileOverlayFx } from "@/components/profile/ProfileOverlayFx";
 import { ProfileShaderLayer } from "@/components/profile/ProfileShaderLayer";
-import { DEFAULT_PROFILE_CONFIG, designPresentationSchema, isSafeMediaUrl } from "@/lib/types";
+import { DEFAULT_PROFILE_CONFIG, THEME_PRESETS, designPresentationSchema, isSafeMediaUrl } from "@/lib/types";
 import { resetCardDesign, switchCardDesign } from "@/lib/design-presentation";
 import { MusicPlayerDock } from "@/components/profile/MusicPlayerDock";
 import { DiscordServerCard } from "@/components/profile/DiscordServerCard";
@@ -139,6 +139,10 @@ interface Props {
   totalViews: number;
   discordVerified?: boolean;
   discordAvatarUrl?: string;
+  discordUsername?: string;
+  discordInGuild?: boolean;
+  onConnectDiscord?: () => void;
+  notify?: (msg: string, kind?: "ok" | "err") => void;
   hasPremium?: boolean;
   /** Official badges owned by the member (unlocked), including ones hidden from /badges. */
   memberOfficialBadges?: OfficialBadgeId[];
@@ -150,8 +154,10 @@ interface Props {
   saving?: boolean;
   /** True when Settings → Auto save is enabled (hides the manual Save button). */
   autoSave?: boolean;
-  /** Site owner: unlocks counter base views and IP counting rule. */
+  /** Site owner / founder tracking: unlocks counter base views and IP counting rule. */
   isOwner?: boolean;
+  /** Workspace owner mode: unlocks theme presets, manual status dot, location/tags extras. */
+  canEditOwnerExtras?: boolean;
   /** Persists the current draft. */
   onSave?: () => void;
 }
@@ -344,47 +350,74 @@ function platformSecondaryStatLabel(key: PlatformCardWidgetKey): string {
   return "2nd stat";
 }
 
+const STUDIO_TIMEZONE_PRESETS: { value: string; label: string }[] = [
+  { value: "Europe/Madrid", label: "Madrid / España (CET)" },
+  { value: "Atlantic/Canary", label: "Islas Canarias (WET)" },
+  { value: "America/Mexico_City", label: "Ciudad de México (CST)" },
+  { value: "America/Tijuana", label: "Tijuana / Baja California (PST)" },
+  { value: "America/Bogota", label: "Bogotá / Colombia (COT)" },
+  { value: "America/Lima", label: "Lima / Perú (PET)" },
+  { value: "America/Santiago", label: "Santiago / Chile (CLT)" },
+  { value: "America/Argentina/Buenos_Aires", label: "Buenos Aires / Argentina (ART)" },
+  { value: "America/Caracas", label: "Caracas / Venezuela (VET)" },
+  { value: "America/Guayaquil", label: "Quito / Ecuador (ECT)" },
+  { value: "America/Santo_Domingo", label: "Santo Domingo (AST)" },
+  { value: "America/New_York", label: "New York / Miami (EST)" },
+  { value: "America/Chicago", label: "Chicago / Dallas (CST)" },
+  { value: "America/Los_Angeles", label: "Los Angeles (PST)" },
+  { value: "America/Sao_Paulo", label: "São Paulo / Brasil (BRT)" },
+  { value: "Europe/London", label: "London / UK (GMT)" },
+  { value: "Europe/Paris", label: "Paris / Berlin / Rome (CET)" },
+  { value: "Asia/Tokyo", label: "Tokyo / Japan (JST)" },
+  { value: "UTC", label: "UTC (Universal Time)" },
+];
+
 const SIDEBAR_TABS = [
-  ["all", "Todo"],
-  ["appearance", "Estilo"],
-  ["motion", "Efectos"],
-  ["info", "Datos"],
+  ["all", "All"],
+  ["info", "Content"],
+  ["appearance", "Style"],
+  ["motion", "Effects"],
 ] as const;
 
-function SidebarTabs({ title, resetKey, children }: { title: string; resetKey: string; children: React.ReactNode }) {
+function SidebarTabs({
+  title,
+  resetKey,
+  onClose,
+  children,
+}: {
+  title: string;
+  resetKey: string;
+  onClose?: () => void;
+  children: React.ReactNode;
+}) {
   const [tab, setTab] = useState<"all" | "appearance" | "motion" | "info">("all");
   const [available, setAvailable] = useState<string[]>([]);
   const contentRef = useRef<HTMLDivElement>(null);
   const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+
+  useLayoutEffect(() => {
+    setTab("all");
+  }, [resetKey]);
+
   useLayoutEffect(() => {
     const root = contentRef.current;
     if (!root) return;
     const classify = (label: string) => {
       const text = label.toLowerCase();
-      if (/motion|animation|entrance|tilt|effect|cursor|shader|overlay|ambient|audio.reactive/.test(text)) return "motion";
-      if (/profile details|visible data|information|identity|handle|username|subtitle|bio|display name|followers|friends|joined|description/.test(text)) return "info";
+      if (/motion|animation|entrance|tilt|effect|cursor|shader|overlay|ambient|audio.reactive|glow|shimmer|ring|pose/.test(text)) return "motion";
+      if (/profile details|visible data|information|identity|handle|username|subtitle|bio|display name|followers|friends|joined|description|extras|tags|location|clock|discord|goal|countdown|quote|server/.test(text)) return "info";
       return "appearance";
     };
     const update = () => {
       const categories = new Set<string>();
       const applyCategory = (element: HTMLElement, category: string) => {
-        const hasControls = element.matches("button, input, select, textarea") ||
+        const hasControls =
+          element.matches("button, input, select, textarea") ||
           Boolean(element.querySelector("button, input, select, textarea, [role='switch']"));
         const isAvailable = hasControls && !element.hidden && !element.closest("[hidden]");
         if (isAvailable) categories.add(category);
         element.dataset.sidebarFiltered = tab !== "all" && category !== tab ? "true" : "false";
       };
-      for (const section of Array.from(root.querySelectorAll<HTMLDetailsElement>("details"))) {
-        // Nested folds inside inspector cards manage their own open state.
-        if (section.classList.contains("dl-fold") || section.closest(".dl-fold")) continue;
-        const controls = Array.from(section.querySelectorAll("input, textarea, select, [role='switch'], button[aria-haspopup]"))
-          .filter((control) => control.closest("details") === section);
-        const isShortSection = controls.length <= 5;
-        section.dataset.staticSection = isShortSection ? "true" : "false";
-        if (isShortSection) section.open = true;
-        const summary = section.querySelector(":scope > summary");
-        if (summary instanceof HTMLElement) summary.tabIndex = isShortSection ? -1 : 0;
-      }
       const walk = (parent: Element) => {
         for (const child of Array.from(parent.children)) {
           if (!(child instanceof HTMLElement) || child.classList.contains("dl-inspector-heading")) continue;
@@ -392,47 +425,19 @@ function SidebarTabs({ title, resetKey, children }: { title: string; resetKey: s
             applyCategory(child, child.dataset.sidebarCategory || classify(child.textContent ?? ""));
             continue;
           }
-          if (child.tagName === "DETAILS") {
-            const summary = child.querySelector(":scope > summary");
-            if (/^widget settings$/i.test(summary?.textContent?.trim() ?? "")) {
-              delete child.dataset.sidebarFiltered;
-              walk(child);
-              continue;
-            }
-            applyCategory(child, classify(summary?.textContent ?? ""));
-          } else if (child.tagName === "SUMMARY") {
-            continue;
-          } else if (child.matches("label, button, input, select, textarea") || child.querySelector(":scope > label, :scope > button, :scope > input, :scope > select, :scope > textarea")) {
-            applyCategory(child, classify(child.textContent ?? ""));
-          } else {
-            delete child.dataset.sidebarFiltered;
-            walk(child);
-          }
+          delete child.dataset.sidebarFiltered;
+          walk(child);
         }
       };
       walk(root);
-      const next = ["appearance", "motion", "info"].filter((category) => categories.has(category));
-      setAvailable((previous) => previous.join(",") === next.join(",") ? previous : next);
+      const next = ["info", "appearance", "motion"].filter((category) => categories.has(category));
+      setAvailable((previous) => (previous.join(",") === next.join(",") ? previous : next));
       if (tab !== "all" && !categories.has(tab)) setTab("all");
     };
     update();
-    const keepShortSectionsOpen = (event: Event) => {
-      const target = event.target;
-      if (!(target instanceof Element)) return;
-      const summary = target.closest("summary");
-      if (summary?.parentElement?.dataset.staticSection !== "true") return;
-      if (event instanceof KeyboardEvent && event.key !== "Enter" && event.key !== " ") return;
-      event.preventDefault();
-    };
-    root.addEventListener("click", keepShortSectionsOpen, true);
-    root.addEventListener("keydown", keepShortSectionsOpen, true);
     const observer = new MutationObserver(update);
     observer.observe(root, { childList: true, subtree: true });
-    return () => {
-      observer.disconnect();
-      root.removeEventListener("click", keepShortSectionsOpen, true);
-      root.removeEventListener("keydown", keepShortSectionsOpen, true);
-    };
+    return () => observer.disconnect();
   });
 
   const visibleTabs = SIDEBAR_TABS.filter(([id]) => id === "all" || available.includes(id));
@@ -465,23 +470,36 @@ function SidebarTabs({ title, resetKey, children }: { title: string; resetKey: s
             <Move className="h-3.5 w-3.5" />
           </span>
           <span className="dl-inspector-title">{title}</span>
-        </div>
-        <div role="tablist" aria-label="Settings sections" className="dl-inspector-tabs" onKeyDown={handleTabKeyDown}>
-          {visibleTabs.map(([id, label]) => (
+          {onClose && (
             <button
-              key={id}
-              ref={(node) => { tabRefs.current[id] = node; }}
               type="button"
-              role="tab"
-              aria-selected={tab === id}
-              tabIndex={tab === id ? 0 : -1}
-              onClick={() => selectTab(id)}
-              className="dl-inspector-tab"
+              onClick={onClose}
+              aria-label="Close inspector"
+              title="Close"
+              className="dl-inspector-close"
             >
-              {label}
+              <X className="h-3.5 w-3.5" />
             </button>
-          ))}
+          )}
         </div>
+        {visibleTabs.length > 2 && (
+          <div role="tablist" aria-label="Settings sections" className="dl-inspector-tabs" onKeyDown={handleTabKeyDown}>
+            {visibleTabs.map(([id, label]) => (
+              <button
+                key={id}
+                ref={(node) => { tabRefs.current[id] = node; }}
+                type="button"
+                role="tab"
+                aria-selected={tab === id}
+                tabIndex={tab === id ? 0 : -1}
+                onClick={() => selectTab(id)}
+                className="dl-inspector-tab"
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
       </header>
       <div key={resetKey} ref={contentRef} className="dl-thin-scroll dl-inspector-scroll">
         {children}
@@ -609,22 +627,35 @@ function ColorRow({
   label,
   value,
   onChange,
+  onReset,
   title,
 }: {
   label: string;
   value: string;
   onChange: (hex: string) => void;
+  onReset?: () => void;
   title?: string;
 }) {
   return (
     <div className="dl-color-row">
       <span>{label}</span>
-      <StudioColorPicker
-        value={value}
-        onChange={onChange}
-        title={title ?? `${label} color`}
-        className="dl-color-chip"
-      />
+      <span className="inline-flex items-center gap-2">
+        {onReset && (
+          <button
+            type="button"
+            onClick={onReset}
+            className="dl-slider-reset"
+          >
+            Reset
+          </button>
+        )}
+        <StudioColorPicker
+          value={value}
+          onChange={onChange}
+          title={title ?? `${label} color`}
+          className="dl-color-chip"
+        />
+      </span>
     </div>
   );
 }
@@ -703,6 +734,32 @@ function PresetAppearanceControls({
 }) {
   const patchAppearance = (partial: Partial<ProfileConfig["appearance"]>) =>
     patch((p) => ({ ...p, appearance: { ...p.appearance, ...partial } }));
+  const surfaceDefaults: NonNullable<ProfileConfig["appearance"]["cardSurface"]> = {
+    backgroundType: "solid",
+    mediaUrl: "",
+    mediaOpacity: 1,
+    mediaBlur: 0,
+    mediaDim: 0.2,
+    innerEnabled: false,
+    innerColor: "#FFFFFF",
+    innerOpacity: 0.06,
+    innerBlur: 12,
+    innerBorderOpacity: 0.08,
+    innerRadius: 14,
+    borderWidth: 1,
+    shadowBlur: 48,
+    shadowOpacity: 0.45,
+    shadowColor: "#000000",
+  };
+  const surface = { ...surfaceDefaults, ...appearance.cardSurface };
+  const updateSurface = (next: Partial<typeof surface>) =>
+    patch((p) => ({
+      ...p,
+      appearance: {
+        ...p.appearance,
+        cardSurface: { ...surfaceDefaults, ...p.appearance.cardSurface, ...next },
+      },
+    }));
   const autoWidth =
     appearance.cardMaxWidth && appearance.cardMaxWidth >= 320 ? appearance.cardMaxWidth : null;
   const cardPadding = appearance.cardPadding ?? 26;
@@ -712,15 +769,13 @@ function PresetAppearanceControls({
       <section className="dl-card" data-sidebar-group data-sidebar-category="appearance">
         <h3 className="dl-card-title">Card surface</h3>
         <div className="space-y-3">
-          <ColorRow
-            label="Background color"
-            value={appearance.cardColor}
-            onChange={(cardColor) => patchAppearance({ cardColor })}
-            title="Card background color"
-          />
           {appearance.layout === "minimal" && context === "preset" && (
             <>
-              <WidgetToggle label="Enable Classic surface" checked={Boolean(appearance.minimalSurfaceEnabled)} onChange={(v) => patchAppearance({ minimalSurfaceEnabled: v })} />
+              <WidgetToggle
+                label="Enable Classic surface"
+                checked={Boolean(appearance.minimalSurfaceEnabled)}
+                onChange={(v) => patchAppearance({ minimalSurfaceEnabled: v })}
+              />
               {!appearance.minimalSurfaceEnabled && (
                 <p className="text-[11px] leading-relaxed text-zinc-500">
                   Enable the surface to show its background and border. Glow can be used independently.
@@ -750,6 +805,12 @@ function PresetAppearanceControls({
               );
             })}
           </div>
+          <ColorRow
+            label="Background color"
+            value={appearance.cardColor}
+            onChange={(cardColor) => patchAppearance({ cardColor })}
+            title="Card background color"
+          />
           <MiniSlider
             label="Opacity"
             value={Math.round(appearance.glassOpacity * 100)}
@@ -766,9 +827,39 @@ function PresetAppearanceControls({
             display={`${appearance.glassBlur}px`}
             onChange={(v) => patchAppearance({ glassBlur: v })}
           />
-          <details open className="dl-fold">
-            <summary>Border and glow</summary>
-            <div className="space-y-3">
+          <MiniSlider
+            label="Corner radius"
+            value={Math.min(36, appearance.borderRadius)}
+            min={0}
+            max={36}
+            display={`${Math.min(36, appearance.borderRadius)}px`}
+            onChange={(v) => patchAppearance({ borderRadius: Math.min(36, v) })}
+          />
+        </div>
+      </section>
+
+      <section className="dl-card" data-sidebar-group data-sidebar-category="appearance">
+        <h3 className="dl-card-title">Border, glow &amp; shadow</h3>
+        <div className="space-y-3">
+          <div className="dl-field">
+            <span className="dl-field-label">Border style</span>
+            <div className="dl-choice-grid" role="group" aria-label="Border style">
+              {CARD_BORDER_OPTIONS.map((b) => (
+                <button
+                  key={b.id}
+                  type="button"
+                  aria-pressed={(appearance.borderStyle ?? "subtle") === b.id}
+                  data-span={b.id === "none" ? "2" : undefined}
+                  onClick={() => patchAppearance({ borderStyle: b.id })}
+                  className="dl-choice"
+                >
+                  {b.label}
+                </button>
+              ))}
+            </div>
+          </div>
+          {(appearance.borderStyle ?? "subtle") !== "none" && (
+            <div className="dl-well">
               <MiniSlider
                 label="Border opacity"
                 value={Math.round(Math.min(0.5, appearance.borderOpacity) * 100)}
@@ -778,67 +869,100 @@ function PresetAppearanceControls({
                 onChange={(v) => patchAppearance({ borderOpacity: Math.min(0.5, v / 100) })}
               />
               <MiniSlider
-                label="Corner radius"
-                value={Math.min(36, appearance.borderRadius)}
+                label="Border width"
+                value={surface.borderWidth}
                 min={0}
-                max={36}
-                display={`${Math.min(36, appearance.borderRadius)}px`}
-                onChange={(v) => patchAppearance({ borderRadius: Math.min(36, v) })}
+                max={6}
+                step={0.5}
+                display={`${surface.borderWidth}px`}
+                onChange={(v) => updateSurface({ borderWidth: v })}
               />
-              <div className="space-y-1.5">
-                <span className="dl-field-label block">Border</span>
-                <div className="dl-choice-grid" role="group" aria-label="Border style">
-                  {CARD_BORDER_OPTIONS.map((b) => (
-                    <button
-                      key={b.id}
-                      type="button"
-                      aria-pressed={(appearance.borderStyle ?? "subtle") === b.id}
-                      data-span={b.id === "none" ? "2" : undefined}
-                      onClick={() => patchAppearance({ borderStyle: b.id })}
-                      className="dl-choice"
-                    >
-                      {b.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <WidgetToggle
-                label="Card glow"
-                checked={Boolean(appearance.cardGlow)}
-                onChange={() =>
-                  patch((p) => {
-                    const nextGlow = !p.appearance.cardGlow;
-                    return {
-                      ...p,
-                      appearance: {
-                        ...p.appearance,
-                        cardGlow: nextGlow,
-                        borderStyle:
-                          !nextGlow && p.appearance.borderStyle === "glow"
-                            ? "subtle"
-                            : p.appearance.borderStyle,
-                      },
-                    };
-                  })
-                }
-              />
-              {(appearance.cardGlow || appearance.borderStyle === "glow" || appearance.borderStyle === "beam") && (
-                <ColorRow
-                  label="Glow color"
-                  value={appearance.cardGlowColor || appearance.accentColor}
-                  onChange={(hex) => patchAppearance({ cardGlowColor: hex })}
-                  title="Card glow color"
-                />
-              )}
             </div>
-          </details>
+          )}
+          <WidgetToggle
+            label="Card glow"
+            checked={Boolean(appearance.cardGlow)}
+            onChange={() =>
+              patch((p) => {
+                const nextGlow = !p.appearance.cardGlow;
+                return {
+                  ...p,
+                  appearance: {
+                    ...p.appearance,
+                    cardGlow: nextGlow,
+                    borderStyle:
+                      !nextGlow && p.appearance.borderStyle === "glow"
+                        ? "subtle"
+                        : p.appearance.borderStyle,
+                  },
+                };
+              })
+            }
+          />
+          {(appearance.cardGlow || appearance.borderStyle === "glow" || appearance.borderStyle === "beam") && (
+            <ColorRow
+              label="Glow color"
+              value={appearance.cardGlowColor || appearance.accentColor}
+              onChange={(hex) => patchAppearance({ cardGlowColor: hex })}
+              title="Card glow color"
+            />
+          )}
+          <WidgetToggle
+            label="Drop shadow"
+            checked={!appearance.hideContainerShadows}
+            onChange={(visible) => patchAppearance({ hideContainerShadows: !visible })}
+          />
+          {!appearance.hideContainerShadows && (
+            <div className="dl-well">
+              <ColorRow
+                label="Shadow color"
+                value={surface.shadowColor}
+                onChange={(v) => updateSurface({ shadowColor: v })}
+              />
+              <MiniSlider
+                label="Shadow blur"
+                value={surface.shadowBlur}
+                min={0}
+                max={80}
+                step={2}
+                display={`${surface.shadowBlur}px`}
+                onChange={(v) => updateSurface({ shadowBlur: v })}
+              />
+              <MiniSlider
+                label="Shadow opacity"
+                value={Math.round(surface.shadowOpacity * 100)}
+                min={0}
+                max={80}
+                step={5}
+                display={`${Math.round(surface.shadowOpacity * 100)}%`}
+                onChange={(v) => updateSurface({ shadowOpacity: v / 100 })}
+              />
+            </div>
+          )}
         </div>
       </section>
 
       {context === "preset" && (
         <section className="dl-card" data-sidebar-group data-sidebar-category="appearance">
-          <h3 className="dl-card-title">Size and padding</h3>
+          <h3 className="dl-card-title">Layout &amp; size</h3>
           <div className="space-y-3">
+            {appearance.layout !== "lyrics-card" && (
+              <WidgetDesignSelect
+                label="Content alignment"
+                value={appearance.contentAlign ?? "auto"}
+                options={[
+                  { value: "auto", label: "Default" },
+                  { value: "left", label: "Left" },
+                  { value: "center", label: "Center" },
+                  { value: "right", label: "Right" },
+                ]}
+                onChange={(value) =>
+                  patchAppearance({
+                    contentAlign: value as ProfileConfig["appearance"]["contentAlign"],
+                  })
+                }
+              />
+            )}
             <MiniSlider
               label="Card width"
               value={autoWidth ?? 560}
@@ -903,58 +1027,180 @@ const CONTAINER_ENTRANCES = [
 ] as const;
 
 /**
- * Sidebar container controls for /custom widgets.
- * Theme mirrors the main card (glass, colors, border, accent) and only exposes glow + corner roundness.
- * Custom freezes the current look into independent values and unlocks the full surface editor.
+ * Container background media & inner glass layers for the Main Card.
  */
-function CardMediaControls({ config, patch, apiBase, onUploaded }: { config: ProfileConfig; patch: (updater: (p: ProfileConfig) => ProfileConfig) => void; apiBase?: string; onUploaded?: (asset: MediaAsset) => void }) {
-  const defaults: NonNullable<ProfileConfig["appearance"]["cardSurface"]> = {backgroundType:"solid", mediaUrl:"", mediaOpacity:1, mediaBlur:0, mediaDim:0.2, innerEnabled:false, innerColor:"#FFFFFF", innerOpacity:0.06, innerBlur:12, innerBorderOpacity:0.08, innerRadius:14, borderWidth:1, shadowBlur:48, shadowOpacity:0.45, shadowColor:"#000000"};
+function CardMediaControls({
+  config,
+  patch,
+  apiBase,
+  onUploaded,
+}: {
+  config: ProfileConfig;
+  patch: (updater: (p: ProfileConfig) => ProfileConfig) => void;
+  apiBase?: string;
+  onUploaded?: (asset: MediaAsset) => void;
+}) {
+  const defaults: NonNullable<ProfileConfig["appearance"]["cardSurface"]> = {
+    backgroundType: "solid",
+    mediaUrl: "",
+    mediaOpacity: 1,
+    mediaBlur: 0,
+    mediaDim: 0.2,
+    innerEnabled: false,
+    innerColor: "#FFFFFF",
+    innerOpacity: 0.06,
+    innerBlur: 12,
+    innerBorderOpacity: 0.08,
+    innerRadius: 14,
+    borderWidth: 1,
+    shadowBlur: 48,
+    shadowOpacity: 0.45,
+    shadowColor: "#000000",
+  };
   const surface = { ...defaults, ...config.appearance.cardSurface };
-  const update = (next: Partial<typeof surface>) => patch((p) => ({...p, appearance:{...p.appearance, cardSurface:{...defaults, ...p.appearance.cardSurface, ...next}}}));
+  const update = (next: Partial<typeof surface>) =>
+    patch((p) => ({
+      ...p,
+      appearance: {
+        ...p.appearance,
+        cardSurface: { ...defaults, ...p.appearance.cardSurface, ...next },
+      },
+    }));
   return (
     <section className="dl-card" data-sidebar-group data-sidebar-category="appearance">
-      <h3 className="dl-card-title">Container</h3>
+      <h3 className="dl-card-title">Card layers</h3>
       <div className="space-y-3">
-        <WidgetToggle label="Container shadows" checked={!config.appearance.hideContainerShadows} onChange={(visible) => patch((p) => ({ ...p, appearance: { ...p.appearance, hideContainerShadows: !visible } }))} />
-        <WidgetDesignSelect label="Container background" value={surface.backgroundType} options={[{value:"solid",label:"Solid"},{value:"image",label:"Image"},{value:"video",label:"Video"}]} onChange={(v) => update({backgroundType:v as typeof surface.backgroundType})} />
+        <WidgetDesignSelect
+          label="Surface media"
+          value={surface.backgroundType}
+          options={[
+            { value: "solid", label: "Solid" },
+            { value: "image", label: "Image" },
+            { value: "video", label: "Video" },
+          ]}
+          onChange={(v) => update({ backgroundType: v as typeof surface.backgroundType })}
+        />
         {surface.backgroundType !== "solid" && (
           <div className="dl-well">
-            <FileUploadSlot apiBase={apiBase} compact category="background" label="Container media" accept={surface.backgroundType === "video" ? "video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov" : "image/*"} value={surface.mediaUrl} onUploaded={onUploaded} onChange={(url, asset) => update({mediaUrl:url, backgroundType:asset?.mimeType.startsWith("video/") ? "video" : asset?.mimeType.startsWith("image/") ? "image" : surface.backgroundType})} />
-            <MiniSlider label="Media opacity" value={Math.round(surface.mediaOpacity*100)} min={0} max={100} display={`${Math.round(surface.mediaOpacity*100)}%`} onChange={(v) => update({mediaOpacity:v/100})} />
-            <MiniSlider label="Media blur" value={surface.mediaBlur} min={0} max={24} display={`${surface.mediaBlur}px`} onChange={(v) => update({mediaBlur:v})} />
-            <MiniSlider label="Media dimming" value={Math.round(surface.mediaDim*100)} min={0} max={90} display={`${Math.round(surface.mediaDim*100)}%`} onChange={(v) => update({mediaDim:v/100})} />
+            <FileUploadSlot
+              apiBase={apiBase}
+              compact
+              category="background"
+              label="Container media"
+              accept={
+                surface.backgroundType === "video"
+                  ? "video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov"
+                  : "image/*"
+              }
+              value={surface.mediaUrl}
+              onUploaded={onUploaded}
+              onChange={(url, asset) =>
+                update({
+                  mediaUrl: url,
+                  backgroundType: asset?.mimeType.startsWith("video/")
+                    ? "video"
+                    : asset?.mimeType.startsWith("image/")
+                      ? "image"
+                      : surface.backgroundType,
+                })
+              }
+            />
+            <MiniSlider
+              label="Media opacity"
+              value={Math.round(surface.mediaOpacity * 100)}
+              min={0}
+              max={100}
+              display={`${Math.round(surface.mediaOpacity * 100)}%`}
+              onChange={(v) => update({ mediaOpacity: v / 100 })}
+            />
+            <MiniSlider
+              label="Media blur"
+              value={surface.mediaBlur}
+              min={0}
+              max={24}
+              display={`${surface.mediaBlur}px`}
+              onChange={(v) => update({ mediaBlur: v })}
+            />
+            <MiniSlider
+              label="Media dimming"
+              value={Math.round(surface.mediaDim * 100)}
+              min={0}
+              max={90}
+              display={`${Math.round(surface.mediaDim * 100)}%`}
+              onChange={(v) => update({ mediaDim: v / 100 })}
+            />
           </div>
         )}
-        <WidgetToggle label="Inner glass" checked={surface.innerEnabled} onChange={(v) => update({innerEnabled:v})} />
+        <WidgetToggle
+          label="Inner glass layer"
+          checked={surface.innerEnabled}
+          onChange={(v) => update({ innerEnabled: v })}
+        />
         {surface.innerEnabled && (
           <div className="dl-well">
-            <ColorRow label="Inner color" value={surface.innerColor} onChange={(hex) => update({innerColor:hex})} />
-            <MiniSlider label="Inner opacity" value={Math.round(surface.innerOpacity*100)} min={0} max={100} display={`${Math.round(surface.innerOpacity*100)}%`} onChange={(v) => update({innerOpacity:v/100})} />
-            <MiniSlider label="Inner blur" value={surface.innerBlur} min={0} max={40} display={`${surface.innerBlur}px`} onChange={(v) => update({innerBlur:v})} />
-            <MiniSlider label="Inner border opacity" value={Math.round(surface.innerBorderOpacity*100)} min={0} max={60} display={`${Math.round(surface.innerBorderOpacity*100)}%`} onChange={(v) => update({innerBorderOpacity:v/100})} />
-            <MiniSlider label="Inner radius" value={surface.innerRadius} min={0} max={36} display={`${surface.innerRadius}px`} onChange={(v) => update({innerRadius:v})} />
+            <ColorRow
+              label="Inner color"
+              value={surface.innerColor}
+              onChange={(hex) => update({ innerColor: hex })}
+            />
+            <MiniSlider
+              label="Inner opacity"
+              value={Math.round(surface.innerOpacity * 100)}
+              min={0}
+              max={100}
+              display={`${Math.round(surface.innerOpacity * 100)}%`}
+              onChange={(v) => update({ innerOpacity: v / 100 })}
+            />
+            <MiniSlider
+              label="Inner blur"
+              value={surface.innerBlur}
+              min={0}
+              max={40}
+              display={`${surface.innerBlur}px`}
+              onChange={(v) => update({ innerBlur: v })}
+            />
+            <MiniSlider
+              label="Inner border opacity"
+              value={Math.round(surface.innerBorderOpacity * 100)}
+              min={0}
+              max={60}
+              display={`${Math.round(surface.innerBorderOpacity * 100)}%`}
+              onChange={(v) => update({ innerBorderOpacity: v / 100 })}
+            />
+            <MiniSlider
+              label="Inner radius"
+              value={surface.innerRadius}
+              min={0}
+              max={36}
+              display={`${surface.innerRadius}px`}
+              onChange={(v) => update({ innerRadius: v })}
+            />
           </div>
         )}
-        <details open className="dl-fold">
-          <summary>Border and shadow</summary>
-          <div className="space-y-3">
-            <MiniSlider label="Border width" value={surface.borderWidth} min={0} max={6} step={0.5} display={`${surface.borderWidth}px`} onChange={(v) => update({borderWidth:v})} />
-            <ColorRow label="Shadow color" value={surface.shadowColor} onChange={(v) => update({shadowColor:v})} />
-            <MiniSlider label="Shadow blur" value={surface.shadowBlur} min={0} max={80} step={2} display={`${surface.shadowBlur}px`} onChange={(v) => update({shadowBlur:v})} />
-            <MiniSlider label="Shadow opacity" value={Math.round(surface.shadowOpacity*100)} min={0} max={80} step={5} display={`${Math.round(surface.shadowOpacity*100)}%`} onChange={(v) => update({shadowOpacity:v/100})} />
-          </div>
-        </details>
       </div>
     </section>
   );
 }
 
-function CardPaletteControls({ appearance, patch }: Parameters<typeof PresetAppearanceControls>[0]) {
+function CardPaletteControls({
+  appearance,
+  patch,
+  showThemePresets = false,
+}: Parameters<typeof PresetAppearanceControls>[0] & { showThemePresets?: boolean }) {
   const patchAppearance = (partial: Partial<ProfileConfig["appearance"]>) =>
     patch((p) => ({ ...p, appearance: { ...p.appearance, ...partial } }));
+  const fontOptions = useMemo(
+    () =>
+      PROFILE_FONTS.map((f) => ({
+        value: f.id,
+        label: `${f.label} (${f.category})`,
+        fontFamily: f.css,
+      })),
+    []
+  );
   return (
     <section className="dl-card" data-sidebar-group data-sidebar-category="appearance">
-      <h3 className="dl-card-title">Colors</h3>
+      <h3 className="dl-card-title">Colors &amp; fonts</h3>
       <div className="space-y-3">
         {(
           [
@@ -970,29 +1216,183 @@ function CardPaletteControls({ appearance, patch }: Parameters<typeof PresetAppe
             onChange={(hex) => patchAppearance({ [item.key]: hex })}
           />
         ))}
+        <details className="dl-fold">
+          <summary>Default profile fonts</summary>
+          <div className="space-y-3">
+            <WidgetDesignSelect
+              label="Name font"
+              value={appearance.nameFontFamily ?? appearance.fontFamily}
+              options={fontOptions}
+              onChange={(value) =>
+                patchAppearance({
+                  nameFontFamily: value as ProfileConfig["appearance"]["fontFamily"],
+                })
+              }
+            />
+            <WidgetDesignSelect
+              label="Body & bio font"
+              value={appearance.fontFamily}
+              options={fontOptions}
+              onChange={(value) =>
+                patchAppearance({
+                  fontFamily: value as ProfileConfig["appearance"]["fontFamily"],
+                })
+              }
+            />
+          </div>
+        </details>
+        {showThemePresets && (
+          <details className="dl-fold">
+            <summary>Quick theme presets</summary>
+            <div className="grid grid-cols-1 gap-1.5">
+              {THEME_PRESETS.map((preset) => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() =>
+                    patch((p) => ({
+                      ...p,
+                      background: {
+                        ...p.background,
+                        color: preset.bgColor,
+                        gradientEnd: preset.bgGradientEnd,
+                      },
+                      appearance: {
+                        ...p.appearance,
+                        accentColor: preset.accentColor,
+                        secondaryAccent: preset.secondaryAccent,
+                        cardColor: preset.cardColor,
+                        textColor: preset.textColor,
+                      },
+                    }))
+                  }
+                  className="dl-action-btn !justify-between px-2.5"
+                >
+                  <span className="truncate">{preset.name}</span>
+                  <span className="flex items-center gap-1 shrink-0">
+                    {[preset.bgColor, preset.cardColor, preset.accentColor, preset.secondaryAccent].map(
+                      (c, idx) => (
+                        <span
+                          key={idx}
+                          className="h-2.5 w-2.5 rounded-full border border-white/25"
+                          style={{ backgroundColor: c }}
+                        />
+                      )
+                    )}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </details>
+        )}
       </div>
     </section>
   );
 }
 
-function DefaultFontControl({ appearance, patch, target }: Parameters<typeof PresetAppearanceControls>[0] & { target: "name" | "bio" }) {
-  const fontOptions = useMemo(
-    () =>
-      PROFILE_FONTS.map((f) => ({
-        value: f.id,
-        label: `${f.label} (${f.category})`,
-        fontFamily: f.css,
-      })),
-    []
-  );
-  const key = target === "name" ? "nameFontFamily" : "fontFamily";
+function CardExtrasControls({
+  config,
+  patch,
+  discordVerified,
+  discordUsername,
+  discordInGuild,
+  onConnectDiscord,
+}: {
+  config: ProfileConfig;
+  patch: (updater: (p: ProfileConfig) => ProfileConfig) => void;
+  discordVerified?: boolean;
+  discordUsername?: string;
+  discordInGuild?: boolean;
+  onConnectDiscord?: () => void;
+}) {
   return (
-    <WidgetDesignSelect
-      label={target === "name" ? "Default name font" : "Default body font"}
-      value={appearance[key] ?? appearance.fontFamily}
-      options={fontOptions}
-      onChange={(value) => patch((p) => ({ ...p, appearance: { ...p.appearance, [key]: value as ProfileConfig["appearance"]["fontFamily"] } }))}
-    />
+    <section className="dl-card" data-sidebar-group data-sidebar-category="info">
+      <h3 className="dl-card-title">Card toggles &amp; Discord</h3>
+      <div className="space-y-1.5">
+        <WidgetToggle
+          label="Show share button"
+          checked={config.appearance.showShareButton !== false}
+          onChange={(v) =>
+            patch((p) => ({
+              ...p,
+              appearance: { ...p.appearance, showShareButton: v },
+            }))
+          }
+        />
+        <WidgetToggle
+          label="Show view counter"
+          checked={config.profile.showViewCounter}
+          onChange={(v) =>
+            patch((p) => ({
+              ...p,
+              profile: { ...p.profile, showViewCounter: v },
+            }))
+          }
+        />
+        <WidgetToggle
+          label="Copy @handle on click"
+          checked={config.appearance.showCopyHandle ?? true}
+          onChange={(v) =>
+            patch((p) => ({
+              ...p,
+              appearance: { ...p.appearance, showCopyHandle: v },
+            }))
+          }
+        />
+        <WidgetToggle
+          label="Animated browser tab title"
+          checked={config.appearance.animatedTabTitle ?? false}
+          onChange={(v) =>
+            patch((p) => ({
+              ...p,
+              appearance: { ...p.appearance, animatedTabTitle: v },
+            }))
+          }
+        />
+        {discordVerified ? (
+          <div className="dl-well mt-2">
+            <div className="flex items-center justify-between gap-2 text-[11px]">
+              <span className="text-zinc-300 truncate">
+                {discordUsername ? `@${discordUsername}` : "Discord linked"}
+              </span>
+              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-400/10 px-2 py-0.5 text-[10px] text-emerald-300">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                Linked
+              </span>
+            </div>
+            {discordInGuild === false && (
+              <p className="text-[10.5px] leading-snug text-amber-200/85">
+                Join the DEATHLOG Discord server to sync live presence.
+              </p>
+            )}
+            <WidgetToggle
+              label="Show Discord on profile"
+              checked={config.discord.enabled}
+              onChange={(v) =>
+                patch((p) => ({ ...p, discord: { ...p.discord, enabled: v } }))
+              }
+            />
+            {config.discord.enabled && (
+              <WidgetToggle
+                label="Show live activity card"
+                checked={config.discord.showCard}
+                onChange={(v) =>
+                  patch((p) => ({ ...p, discord: { ...p.discord, showCard: v } }))
+                }
+              />
+            )}
+          </div>
+        ) : onConnectDiscord ? (
+          <button
+            type="button"
+            onClick={onConnectDiscord}
+            className="dl-action-btn mt-2"
+          >
+            Connect Discord in Settings
+          </button>
+        ) : null}
+      </div>
+    </section>
   );
 }
 
@@ -1049,7 +1449,7 @@ function PresetCardDetails({ config, patch, apiBase, onUploaded, isOwner }: { co
   return (
     <>
       {config.appearance.layout !== "compact" && (
-        <section className="dl-card" data-sidebar-group data-sidebar-category="appearance">
+        <section className="dl-card" data-sidebar-group data-sidebar-category="info">
           <h3 className="dl-card-title">Card labels</h3>
           <div className="space-y-3">
             <label className="dl-field">
@@ -1150,6 +1550,7 @@ function WidgetContainerPanel({
   };
 
   return (
+    <>
     <section className="dl-card" data-sidebar-group data-sidebar-category="appearance">
       <h3 className="dl-card-title">Container</h3>
       <div className="space-y-3">
@@ -1325,38 +1726,18 @@ function WidgetContainerPanel({
             </div>
           </details>
 
-          <WidgetToggle label="Accent glow" checked={glowOn} onChange={(next) => update({ glow: next, glowOverride: next })} />
+          <WidgetToggle
+            label="Accent glow"
+            checked={glowOn}
+            onChange={(next) => update({ glow: next, glowOverride: next })}
+          />
           {glowOn && (
-            <ColorRow label="Glow color" value={glowColor} onChange={(hex) => update({ glowColor: hex })} />
+            <ColorRow
+              label="Glow color"
+              value={glowColor}
+              onChange={(hex) => update({ glowColor: hex })}
+            />
           )}
-
-          <div className="dl-field">
-            <div className="flex items-center justify-between gap-2">
-              <span className="dl-field-label">Entrance</span>
-              {style.entryAnimation && (
-                <button
-                  type="button"
-                  onClick={() => update({ entryAnimation: undefined })}
-                  className="dl-slider-reset"
-                >
-                  Reset
-                </button>
-              )}
-            </div>
-            <div className="dl-choice-grid" role="group" aria-label="Container entrance">
-              {CONTAINER_ENTRANCES.map((e) => (
-                <button
-                  key={e.id}
-                  type="button"
-                  aria-pressed={style.entryAnimation === e.id}
-                  onClick={() => update({ entryAnimation: e.id })}
-                  className="dl-choice"
-                >
-                  {e.label}
-                </button>
-              ))}
-            </div>
-          </div>
 
           <div className="dl-field">
             <div className="flex items-center justify-between gap-2">
@@ -1389,90 +1770,128 @@ function WidgetContainerPanel({
               className="dl-select-trigger"
             />
           </div>
-
-          <WidgetToggle label="3D Card" checked={tiltOn} onChange={(next) => update({ tilt: next })} />
-          {tiltOn && (
-            <MiniSlider
-              label="3D Card strength"
-              value={Math.max(1, tiltStrength)}
-              min={1}
-              max={16}
-              display={`${tiltStrength}`}
-              onChange={(v) => update({ tiltStrength: v })}
-            />
-          )}
         </div>
       )}
 
       {showMedia && (
-        <div className="space-y-2">
-          <div>
-            <span className="dl-field-label">Background media</span>
-            <p className="text-[11px] leading-snug text-zinc-500">
-              Independent from the main card.
-            </p>
+        <details className="dl-fold">
+          <summary>Background media</summary>
+          <div className="space-y-3">
+            <WidgetDesignSelect
+              label="Source"
+              value={backgroundType}
+              options={[
+                { value: "solid", label: "Solid" },
+                { value: "image", label: "Image" },
+                { value: "video", label: "Video" },
+              ]}
+              onChange={(v) => update({ backgroundType: v as "solid" | "image" | "video" })}
+            />
+            {backgroundType !== "solid" && (
+              <div className="dl-well">
+                <FileUploadSlot
+                  apiBase={apiBase}
+                  compact
+                  category="background"
+                  label="Widget background media"
+                  accept={
+                    backgroundType === "video"
+                      ? "video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov"
+                      : "image/*"
+                  }
+                  value={style.mediaUrl ?? ""}
+                  onUploaded={onUploaded}
+                  onChange={(url, asset) =>
+                    update({
+                      mediaUrl: url,
+                      backgroundType: asset?.mimeType.startsWith("video/")
+                        ? "video"
+                        : asset?.mimeType.startsWith("image/")
+                          ? "image"
+                          : backgroundType,
+                    })
+                  }
+                />
+                <MiniSlider
+                  label="Media opacity"
+                  value={Math.round(mediaOpacity * 100)}
+                  min={0}
+                  max={100}
+                  display={`${Math.round(mediaOpacity * 100)}%`}
+                  onChange={(v) => update({ mediaOpacity: v / 100 })}
+                />
+                <MiniSlider
+                  label="Media blur"
+                  value={mediaBlur}
+                  min={0}
+                  max={24}
+                  display={`${mediaBlur}px`}
+                  onChange={(v) => update({ mediaBlur: v })}
+                />
+                <MiniSlider
+                  label="Media dimming"
+                  value={Math.round(mediaDim * 100)}
+                  min={0}
+                  max={90}
+                  display={`${Math.round(mediaDim * 100)}%`}
+                  onChange={(v) => update({ mediaDim: v / 100 })}
+                />
+              </div>
+            )}
           </div>
-          <WidgetDesignSelect
-            label="Container background"
-            value={backgroundType}
-            options={[
-              { value: "solid", label: "Solid" },
-              { value: "image", label: "Image" },
-              { value: "video", label: "Video" },
-            ]}
-            onChange={(v) => update({ backgroundType: v as "solid" | "image" | "video" })}
-          />
-          {backgroundType !== "solid" && (
-            <div className="dl-well">
-              <FileUploadSlot
-                apiBase={apiBase}
-                compact
-                category="background"
-                label="Widget background media"
-                accept={backgroundType === "video" ? "video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov" : "image/*"}
-                value={style.mediaUrl ?? ""}
-                onUploaded={onUploaded}
-                onChange={(url, asset) =>
-                  update({
-                    mediaUrl: url,
-                    backgroundType: asset?.mimeType.startsWith("video/")
-                      ? "video"
-                      : asset?.mimeType.startsWith("image/")
-                        ? "image"
-                        : backgroundType,
-                  })
-                }
-              />
-              <MiniSlider
-                label="Media opacity"
-                value={Math.round(mediaOpacity * 100)}
-                min={0}
-                max={100}
-                display={`${Math.round(mediaOpacity * 100)}%`}
-                onChange={(v) => update({ mediaOpacity: v / 100 })}
-              />
-              <MiniSlider
-                label="Media blur"
-                value={mediaBlur}
-                min={0}
-                max={24}
-                display={`${mediaBlur}px`}
-                onChange={(v) => update({ mediaBlur: v })}
-              />
-              <MiniSlider
-                label="Media dimming"
-                value={Math.round(mediaDim * 100)}
-                min={0}
-                max={90}
-                display={`${Math.round(mediaDim * 100)}%`}
-                onChange={(v) => update({ mediaDim: v / 100 })}
-              />
-            </div>
-          )}
-        </div>
+        </details>
       )}
       </div>
     </section>
+
+    <section className="dl-card" data-sidebar-group data-sidebar-category="motion">
+      <h3 className="dl-card-title">Container motion</h3>
+      <div className="space-y-3">
+        <div className="dl-field">
+          <div className="flex items-center justify-between gap-2">
+            <span className="dl-field-label">Entrance</span>
+            {style.entryAnimation && (
+              <button
+                type="button"
+                onClick={() => update({ entryAnimation: undefined })}
+                className="dl-slider-reset"
+              >
+                Reset
+              </button>
+            )}
+          </div>
+          <div className="dl-choice-grid" role="group" aria-label="Container entrance">
+            {CONTAINER_ENTRANCES.map((e) => (
+              <button
+                key={e.id}
+                type="button"
+                aria-pressed={style.entryAnimation === e.id}
+                onClick={() => update({ entryAnimation: e.id })}
+                className="dl-choice"
+              >
+                {e.label}
+              </button>
+            ))}
+          </div>
+        </div>
+        <WidgetToggle
+          label="3D tilt"
+          checked={tiltOn}
+          onChange={(next) => update({ tilt: next })}
+        />
+        {tiltOn && (
+          <MiniSlider
+            label="Tilt strength"
+            value={Math.max(1, tiltStrength)}
+            min={1}
+            max={16}
+            display={`${tiltStrength}°`}
+            onChange={(v) => update({ tiltStrength: v })}
+          />
+        )}
+      </div>
+    </section>
+    </>
   );
 }
 
@@ -1496,6 +1915,10 @@ export function CustomCanvasStudio({
   totalViews,
   discordVerified = false,
   discordAvatarUrl,
+  discordUsername,
+  discordInGuild,
+  onConnectDiscord,
+  notify,
   hasPremium = false,
   memberOfficialBadges,
   memberHiddenBadges,
@@ -1503,8 +1926,10 @@ export function CustomCanvasStudio({
   saving = false,
   autoSave = false,
   isOwner = false,
+  canEditOwnerExtras = false,
   onSave,
 }: Props) {
+  const [tagDraft, setTagDraft] = useState("");
   const [canvasDraft, setCanvasDraft] = useState<CustomCanvasConfig | null>(null);
   const canvasDraftRef = useRef<CustomCanvasConfig | null>(null);
   const savedCanvas = useMemo(() => resolveCustomCanvas(config), [config]);
@@ -4368,15 +4793,15 @@ export function CustomCanvasStudio({
         : rawViews.toLocaleString();
       const vcClass =
         vcStyle === "solid"
-          ? "rounded-full bg-white text-black px-3 py-1 font-semibold"
+          ? "rounded-full bg-white text-black border border-transparent px-3 py-1 font-semibold"
           : vcStyle === "minimal"
-            ? "px-1 py-0.5"
+            ? "border border-transparent px-1 py-1"
             : vcStyle === "pill"
               ? "rounded-full bg-white/[0.06] border border-white/[0.12] px-3 py-1"
               : "rounded-lg bg-white/[0.03] border border-white/[0.06] px-2.5 py-1";
       return (
         <div
-          className={`inline-flex items-center gap-1.5 font-mono text-[11px] tabular-nums ${vcClass}`}
+          className={`inline-flex items-center gap-1.5 font-mono text-[11px] leading-4 whitespace-nowrap tabular-nums ${vcClass}`}
           style={{
             color: vcStyle === "solid" ? "#000000" : customColor,
             textShadow: glowOn ? `0 0 10px ${viewsGlowHex}88` : "none",
@@ -5288,11 +5713,7 @@ export function CustomCanvasStudio({
                     {!usingPresetInspector && (
                       <section className="dl-card" data-sidebar-group data-sidebar-category="appearance">
                         <h3 className="dl-card-title">Position anchor</h3>
-                        <div
-                          className="dl-choice-grid"
-                          role="group"
-                          aria-label="Position anchor"
-                        >
+                        <div className="dl-choice-grid" role="group" aria-label="Position anchor">
                           {CUSTOM_ANCHORS.map((a) => (
                             <button
                               key={a.id}
@@ -5314,10 +5735,18 @@ export function CustomCanvasStudio({
                     )}
 
                     <PresetAppearanceControls appearance={appearance} patch={patch} context="custom" />
-                    <CardPaletteControls appearance={appearance} patch={patch} />
-                    <CardInteractionControls appearance={appearance} patch={patch} />
+                    <CardPaletteControls appearance={appearance} patch={patch} showThemePresets={canEditOwnerExtras} />
                     <CardMediaControls config={config} patch={patch} apiBase={apiBase} onUploaded={onUploaded} />
                     <CardBannerControls config={config} patch={patch} apiBase={apiBase} onUploaded={onUploaded} />
+                    <CardExtrasControls
+                      config={config}
+                      patch={patch}
+                      discordVerified={discordVerified}
+                      discordUsername={discordUsername}
+                      discordInGuild={discordInGuild}
+                      onConnectDiscord={onConnectDiscord}
+                    />
+                    <CardInteractionControls appearance={appearance} patch={patch} />
                   </div>
                 )}
 
@@ -5325,6 +5754,53 @@ export function CustomCanvasStudio({
                 {inspectorSelection === "music" && (
                   <div className="space-y-3">
                     {(activeMusicStyle === "lyrics" || activeDesign === "lyrics-card") && lyricsSettings}
+
+                    <section className="dl-card" data-sidebar-group data-sidebar-category="info">
+                      <h3 className="dl-card-title">Player display</h3>
+                      <div className="space-y-1.5">
+                        {(
+                          [
+                            { key: "showVisualizer", label: "Visualizer" },
+                            { key: "showPlaylistHeader", label: "Playlist header" },
+                            { key: "showScrubber", label: "Seek bar" },
+                            { key: "startCollapsed", label: "Start collapsed" },
+                          ] as const
+                        ).map(({ key, label }) => (
+                          <WidgetToggle
+                            key={key}
+                            label={label}
+                            checked={activeStyleCfg?.[key] ?? config.music[key] ?? (key !== "startCollapsed")}
+                            onChange={(v) =>
+                              patch((p) => ({
+                                ...p,
+                                music: {
+                                  ...p.music,
+                                  [key]: v,
+                                  styleSettings: {
+                                    ...(p.music.styleSettings ?? {}),
+                                    [activeMusicStyle]: {
+                                      ...(p.music.styleSettings?.[activeMusicStyle] ?? {}),
+                                      [key]: v,
+                                    },
+                                  },
+                                },
+                              }))
+                            }
+                          />
+                        ))}
+                        <WidgetToggle
+                          label="Volume button"
+                          checked={!config.music.hideVolumeButton}
+                          onChange={(v) =>
+                            patch((p) => ({
+                              ...p,
+                              music: { ...p.music, hideVolumeButton: !v },
+                            }))
+                          }
+                        />
+                      </div>
+                    </section>
+
                     {(!usingPresetInspector || canvas.musicAnchor === "above-container" || canvas.musicAnchor === "below-container") && (
                       <section className="dl-card" data-sidebar-group data-sidebar-category="appearance">
                         <h3 className="dl-card-title">Position</h3>
@@ -5396,15 +5872,7 @@ export function CustomCanvasStudio({
                     )}
 
                     <section className="dl-card" data-sidebar-group data-sidebar-category="appearance">
-                      <h3 className="dl-card-title">Player details</h3>
-                      <div className="space-y-1">
-                        {([ {key:"showVisualizer", label:"Visualizer"}, {key:"showPlaylistHeader", label:"Playlist header"}, {key:"showScrubber", label:"Seek bar"}, {key:"startCollapsed", label:"Start collapsed"} ] as const).map(({key,label}) => <WidgetToggle key={key} label={label} checked={activeStyleCfg?.[key] ?? config.music[key] ?? (key !== "startCollapsed")} onChange={(v) => patch((p) => ({...p, music:{...p.music, [key]:v, styleSettings:{...(p.music.styleSettings ?? {}), [activeMusicStyle]:{...(p.music.styleSettings?.[activeMusicStyle] ?? {}), [key]:v}}}}))} />)}
-                        <WidgetToggle label="Volume button" checked={!config.music.hideVolumeButton} onChange={(v) => patch((p) => ({...p, music:{...p.music, hideVolumeButton:!v}}))} />
-                      </div>
-                    </section>
-
-                    <section className="dl-card" data-sidebar-group data-sidebar-category="appearance">
-                      <h3 className="dl-card-title">Surface</h3>
+                      <h3 className="dl-card-title">Player theme</h3>
                       <div className="space-y-3">
                         <div className="dl-choice-grid" role="group" aria-label="Player surface">
                           {(["theme", "cover"] as const).map((m) => (
@@ -5424,39 +5892,88 @@ export function CustomCanvasStudio({
                               }
                               className="dl-choice"
                             >
-                              {m === "theme" ? "Theme" : "Cover"}
+                              {m === "theme" ? "Theme" : "Cover art"}
                             </button>
                           ))}
                         </div>
                         {!musicCoverArtActive && (
-                          <details open className="dl-fold">
-                            <summary>Player colors</summary>
-                            <div className="space-y-3">
-                              {([ ["playButtonColor", "Play button"], ["progressBarColor", "Progress bar"] ] as const).map(([key,label]) => (
-                                <div key={key} className="dl-color-row">
-                                  <span>{label}</span>
-                                  <span className="inline-flex items-center gap-2">
-                                    {config.music.style?.[key] && <button type="button" className="dl-slider-reset" onClick={() => patch((p) => ({ ...p, music: { ...p.music, style: { matchMain: true, ...p.music.style, [key]: undefined } } }))}>Reset</button>}
-                                    <StudioColorPicker value={config.music.style?.[key] || config.music.style?.accentColor || appearance.accentColor} onChange={(color) => patch((p) => ({ ...p, music: { ...p.music, style: { matchMain: true, ...p.music.style, [key]: color } } }))} className="dl-color-chip" title={label} />
-                                  </span>
-                                </div>
-                              ))}
-                            </div>
-                          </details>
+                          <div className="dl-well">
+                            {(
+                              [
+                                ["playButtonColor", "Play button"],
+                                ["progressBarColor", "Progress bar"],
+                              ] as const
+                            ).map(([key, label]) => (
+                              <ColorRow
+                                key={key}
+                                label={label}
+                                value={
+                                  config.music.style?.[key] ||
+                                  config.music.style?.accentColor ||
+                                  appearance.accentColor
+                                }
+                                onReset={
+                                  config.music.style?.[key]
+                                    ? () =>
+                                        patch((p) => ({
+                                          ...p,
+                                          music: {
+                                            ...p.music,
+                                            style: { matchMain: true, ...p.music.style, [key]: undefined },
+                                          },
+                                        }))
+                                    : undefined
+                                }
+                                onChange={(color) =>
+                                  patch((p) => ({
+                                    ...p,
+                                    music: {
+                                      ...p.music,
+                                      style: { matchMain: true, ...p.music.style, [key]: color },
+                                    },
+                                  }))
+                                }
+                                title={label}
+                              />
+                            ))}
+                          </div>
                         )}
                       </div>
                     </section>
 
-                    {activeDesign !== "lyrics-card" ? <WidgetContainerPanel
-                      value={{ matchMain: true, ...config.music.style, ...(musicRadiusOverride !== undefined ? { radius: musicRadiusOverride } : {}) }}
-                      appearance={appearance}
-                      accent={appearance.accentColor}
-                      showMedia={false}
-                      onChange={(next) => patch((p) => ({ ...p, music: { ...p.music, style: next, styleSettings: { ...p.music.styleSettings, [activeMusicStyle]: { ...p.music.styleSettings?.[activeMusicStyle], radius: next.radius } } } }))}
-                    /> : (
+                    {activeDesign !== "lyrics-card" ? (
+                      <WidgetContainerPanel
+                        value={{
+                          matchMain: true,
+                          ...config.music.style,
+                          ...(musicRadiusOverride !== undefined ? { radius: musicRadiusOverride } : {}),
+                        }}
+                        appearance={appearance}
+                        accent={appearance.accentColor}
+                        showMedia={false}
+                        onChange={(next) =>
+                          patch((p) => ({
+                            ...p,
+                            music: {
+                              ...p.music,
+                              style: next,
+                              styleSettings: {
+                                ...p.music.styleSettings,
+                                [activeMusicStyle]: {
+                                  ...p.music.styleSettings?.[activeMusicStyle],
+                                  radius: next.radius,
+                                },
+                              },
+                            },
+                          }))
+                        }
+                      />
+                    ) : (
                       <section className="dl-card" data-sidebar-group data-sidebar-category="appearance">
                         <h3 className="dl-card-title">Container</h3>
-                        <p className="text-[11px] leading-relaxed text-zinc-400">Lyrics use the main card surface. Adjust the bar and strip above.</p>
+                        <p className="text-[11px] leading-relaxed text-zinc-400">
+                          Lyrics use the main card surface. Adjust the player bar and strip above.
+                        </p>
                       </section>
                     )}
                   </div>
@@ -5506,115 +6023,103 @@ export function CustomCanvasStudio({
 
                     return (
                       <div className="space-y-3">
-                        <div className="space-y-1.5">
-                          <span className="block text-[11px] text-zinc-400">Position</span>
-                          <div className="grid grid-cols-3 gap-1">
-                            {(
-                              [
-                                { id: "left-of-card", label: "Left" },
-                                { id: "right-of-card", label: "Right" },
-                                { id: "free", label: "Free" },
-                              ] as const
-                            ).map((a) => (
-                              <button
-                                key={a.id}
-                                type="button"
-                                onClick={() => {
-                                  !usingPresetInspector && updateCanvas((c) => ({
-                                    ...c,
-                                    widgetLayouts: {
-                                      ...(c.widgetLayouts ?? {}),
-                                      [wId]: {
-                                        anchor: a.id,
-                                        x: c.widgetLayouts?.[wId]?.x ?? cardCoords.x + c.cardW + 14,
-                                        y: c.widgetLayouts?.[wId]?.y ?? cardCoords.y + 40,
-                                      },
-                                    },
-                                  }));
-                                  if (a.id === "left-of-card" || a.id === "right-of-card") {
-                                    patchChar({
-                                      characterSide: a.id === "left-of-card" ? "left" : "right",
-                                    });
-                                  }
-                                }}
-                                className={`py-1 rounded-lg text-[10px] font-medium transition cursor-pointer ${
-                                  curAnchor === a.id
-                                    ? "dl-glass-btn dl-glass-btn-on text-white"
-                                    : "dl-glass-btn text-zinc-300 hover:text-white"
-                                }`}
-                              >
-                                {a.label}
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-
-                        {!isRoblox && (
-                          <>
-                            <div className="space-y-1.5">
-                              <span className="block text-[11px] text-zinc-400">Look direction</span>
-                              <div className="grid grid-cols-4 gap-1">
+                        <section className="dl-card" data-sidebar-group data-sidebar-category="appearance">
+                          <h3 className="dl-card-title">Position &amp; size</h3>
+                          <div className="space-y-3">
+                            <div className="dl-field">
+                              <span className="dl-field-label">Anchor</span>
+                              <div className="dl-choice-grid" data-cols="3" role="group" aria-label="Character position">
                                 {(
                                   [
-                                    { deg: -32, label: "Left" },
-                                    { deg: 0, label: "Front" },
-                                    { deg: 32, label: "Right" },
-                                    { deg: 180, label: "Back" },
+                                    { id: "left-of-card", label: "Left" },
+                                    { id: "right-of-card", label: "Right" },
+                                    { id: "free", label: "Free" },
                                   ] as const
-                                ).map((d) => (
+                                ).map((a) => (
                                   <button
-                                    key={d.label}
+                                    key={a.id}
                                     type="button"
-                                    onClick={() => patchChar({ characterYaw: d.deg })}
-                                    className={`py-1 rounded-lg text-[10px] font-medium cursor-pointer ${
-                                      Math.abs(curYaw - d.deg) <= 10
-                                        ? "dl-glass-btn dl-glass-btn-on text-white"
-                                        : "dl-glass-btn text-zinc-300 hover:text-white"
-                                    }`}
+                                    aria-pressed={curAnchor === a.id}
+                                    onClick={() => {
+                                      !usingPresetInspector && updateCanvas((c) => ({
+                                        ...c,
+                                        widgetLayouts: {
+                                          ...(c.widgetLayouts ?? {}),
+                                          [wId]: {
+                                            anchor: a.id,
+                                            x: c.widgetLayouts?.[wId]?.x ?? cardCoords.x + c.cardW + 14,
+                                            y: c.widgetLayouts?.[wId]?.y ?? cardCoords.y + 40,
+                                          },
+                                        },
+                                      }));
+                                      if (a.id === "left-of-card" || a.id === "right-of-card") {
+                                        patchChar({
+                                          characterSide: a.id === "left-of-card" ? "left" : "right",
+                                        });
+                                      }
+                                    }}
+                                    className="dl-choice"
                                   >
-                                    {d.label}
+                                    {a.label}
                                   </button>
                                 ))}
                               </div>
                             </div>
-
                             <MiniSlider
-                              label="Angle"
-                              value={Math.round(curYaw)}
-                              min={-180}
-                              max={180}
+                              label="Size"
+                              value={clamp(curSize, 110, 260)}
+                              min={110}
+                              max={260}
                               step={4}
-                              display={`${Math.round(curYaw)}°`}
-                              onChange={(deg) => patchChar({ characterYaw: deg })}
+                              display={`${clamp(curSize, 110, 260)}px`}
+                              onChange={(sz) => patchChar({ characterSize: sz })}
                             />
-                          </>
-                        )}
-
-                        <MiniSlider
-                          label="Size"
-                          value={clamp(curSize, 110, 260)}
-                          min={110}
-                          max={260}
-                          step={4}
-                          display={`${clamp(curSize, 110, 260)}px`}
-                          onChange={(sz) => patchChar({ characterSize: sz })}
-                        />
+                          </div>
+                        </section>
 
                         {!isRoblox && (
-                          <div className="flex items-center justify-between text-[11px]">
-                            <span className="text-zinc-400">Interactive 3D</span>
-                            <button
-                              type="button"
-                              onClick={() => patchChar({ characterInteractive3D: !interactive3D })}
-                              className={`px-2.5 py-1 rounded-lg text-[10px] font-medium cursor-pointer ${
-                                interactive3D
-                                  ? "dl-glass-btn dl-glass-btn-on text-white"
-                                  : "dl-glass-btn text-zinc-300 hover:text-white"
-                              }`}
-                            >
-                              {interactive3D ? "On" : "Off"}
-                            </button>
-                          </div>
+                          <section className="dl-card" data-sidebar-group data-sidebar-category="motion">
+                            <h3 className="dl-card-title">Pose &amp; 3D</h3>
+                            <div className="space-y-3">
+                              <div className="dl-field">
+                                <span className="dl-field-label">Look direction</span>
+                                <div className="dl-choice-grid" data-cols="4" role="group" aria-label="Look direction">
+                                  {(
+                                    [
+                                      { deg: -32, label: "Left" },
+                                      { deg: 0, label: "Front" },
+                                      { deg: 32, label: "Right" },
+                                      { deg: 180, label: "Back" },
+                                    ] as const
+                                  ).map((d) => (
+                                    <button
+                                      key={d.label}
+                                      type="button"
+                                      aria-pressed={Math.abs(curYaw - d.deg) <= 10}
+                                      onClick={() => patchChar({ characterYaw: d.deg })}
+                                      className="dl-choice"
+                                    >
+                                      {d.label}
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+                              <MiniSlider
+                                label="Angle"
+                                value={Math.round(curYaw)}
+                                min={-180}
+                                max={180}
+                                step={4}
+                                display={`${Math.round(curYaw)}°`}
+                                onChange={(deg) => patchChar({ characterYaw: deg })}
+                              />
+                              <WidgetToggle
+                                label="Interactive 3D"
+                                checked={interactive3D}
+                                onChange={(v) => patchChar({ characterInteractive3D: v })}
+                              />
+                            </div>
+                          </section>
                         )}
                       </div>
                     );
@@ -5624,7 +6129,6 @@ export function CustomCanvasStudio({
                   const curAnchor = wEntry
                     ? getWidgetEffectiveAnchor(wId, wEntry.slot)
                     : (canvas.widgetLayouts?.[wId]?.anchor ?? "below-container");
-                  const curW = canvas.widgetLayouts?.[wId]?.w ?? canvas.cardW;
                   const robloxCard =
                     wId === "roblox" ? config.widgets?.platformCards?.roblox : undefined;
                   const platformCardKey = (PLATFORM_CARD_WIDGET_KEYS as readonly string[]).includes(wId)
@@ -5661,243 +6165,464 @@ export function CustomCanvasStudio({
                   const platformBorderOn = platformCard
                     ? platformCard.buttonBorder ?? (platformButton?.surface === "card")
                     : false;
+
                   return (
                     <div className="space-y-3">
-                      <details open className="space-y-3">
-                        <summary className="cursor-pointer text-xs font-medium text-zinc-200">Widget settings</summary>
                       {platformCardKey && platformCard && platformButton && (
                         <>
-                          <details className="space-y-2">
-                            <summary className="cursor-pointer text-[11px] font-medium text-zinc-200">Profile details</summary>
-                            {([ ["handle", "Handle", 100], ["displayName", "Display name", 64], ["subtitle", "Subtitle", 80], ["statsText", "Stats text", 80], ["buttonLabel", "Button text", 24], ["url", "Profile URL", 300] ] as const).map(([key, label, max]) => (
-                              <label key={key} className="block text-[11px] text-zinc-400">{label}<input maxLength={max} type={key === "url" ? "url" : "text"} value={platformCard[key]} onChange={(e) => patchPlatformCard({ [key]:e.target.value })} className="mt-1 w-full rounded-lg dl-glass-btn p-2 text-white outline-none focus:ring-1 focus:ring-white/60" /></label>
-                            ))}
-                          </details>
-                          <WidgetDesignSelect
-                            value={platformCard.cardStyle ?? "default"}
-                            options={[
-                              { value: "default", label: "Default card" },
-                              { value: "minimal", label: "Minimal row" },
-                              { value: "anchor", label: "Slim bar" },
-                            ]}
-                            onChange={(v) =>
-                              patchPlatformCard({
-                                cardStyle: v as "default" | "minimal" | "anchor",
-                              })
-                            }
-                          />
-                          <div className="space-y-1.5">
-                            <span className="block text-[11px] text-zinc-400">Action</span>
-                            <div className="grid grid-cols-2 gap-1">
-                              {(["button", "icon"] as const).map((mode) => {
-                                const active = platformActionMode === mode;
-                                return (
-                                  <button
-                                    key={mode}
-                                    type="button"
-                                    onClick={() => patchPlatformCard({ actionDisplay: mode })}
-                                    className={`py-1 rounded-lg text-[10px] font-medium cursor-pointer ${
-                                      active
-                                        ? "dl-glass-btn dl-glass-btn-on text-white"
-                                        : "dl-glass-btn text-zinc-300 hover:text-white"
-                                    }`}
-                                  >
-                                    {mode === "button" ? "Button" : "Arrow icon"}
-                                  </button>
-                                );
-                              })}
+                          <section className="dl-card" data-sidebar-group data-sidebar-category="info">
+                            <h3 className="dl-card-title">Profile details</h3>
+                            <div className="space-y-2.5">
+                              {(
+                                [
+                                  ["handle", "Handle", 100],
+                                  ["displayName", "Display name", 64],
+                                  ["subtitle", "Subtitle", 80],
+                                  ["statsText", "Stats text", 80],
+                                  ["buttonLabel", "Button text", 24],
+                                  ["url", "Profile URL", 300],
+                                ] as const
+                              ).map(([key, label, max]) => (
+                                <label key={key} className="dl-field">
+                                  <span className="dl-field-label">{label}</span>
+                                  <input
+                                    maxLength={max}
+                                    type={key === "url" ? "url" : "text"}
+                                    value={platformCard[key]}
+                                    onChange={(e) => patchPlatformCard({ [key]: e.target.value })}
+                                    className="dl-glass-btn w-full text-white outline-none"
+                                  />
+                                </label>
+                              ))}
                             </div>
-                            {platformActionMode === "icon" && (
-                              <p className="text-[10px] leading-4 text-zinc-500">
-                                The arrow icon is always shown.
-                              </p>
-                            )}
-                          </div>
-                          {platformActionMode === "button" && platformCard.showButton && (
-                            <details className="space-y-2">
-                              <summary className="cursor-pointer text-[11px] font-medium text-zinc-200">Button style</summary>
-                              <div className="space-y-1.5">
-                                <span className="block text-[11px] text-zinc-400">Surface</span>
-                                <div role="group" aria-label="Button surface" className="grid grid-cols-2 gap-1">
-                                  {(["solid", "card"] as const).map((mode) => {
-                                    const active = platformButton.surface === mode;
-                                    return (
-                                      <button
-                                        key={mode}
-                                        type="button"
-                                        aria-pressed={active}
-                                        onClick={() => patchPlatformCard({ buttonSurface: mode })}
-                                        className={`py-1 rounded-lg text-[10px] font-medium cursor-pointer ${
-                                          active
-                                            ? "dl-glass-btn dl-glass-btn-on text-white"
-                                            : "dl-glass-btn text-zinc-300 hover:text-white"
-                                        }`}
-                                      >
-                                        {mode === "solid" ? "Solid" : "Card surface"}
-                                      </button>
-                                    );
-                                  })}
-                                </div>
-                              </div>
-                              <ColorRow
-                                label="Button color"
-                                value={platformButton.color}
-                                onChange={(hex) => patchPlatformCard({ buttonColor: hex })}
-                                title="Button color"
-                              />
-                              <MiniSlider
-                                label="Button opacity"
-                                min={0}
-                                max={100}
-                                value={Math.round(platformButton.opacity * 100)}
-                                display={`${Math.round(platformButton.opacity * 100)}%`}
-                                onChange={(v) => patchPlatformCard({ buttonOpacity: v / 100 })}
-                              />
-                              <MiniSlider
-                                label="Button blur"
-                                min={0}
-                                max={24}
-                                value={Math.min(24, Math.round(platformButton.blur))}
-                                display={`${Math.round(platformButton.blur)}px`}
-                                onChange={(v) => patchPlatformCard({ buttonBlur: v })}
-                              />
+                          </section>
+
+                          <section className="dl-card" data-sidebar-group data-sidebar-category="info">
+                            <h3 className="dl-card-title">Visible data</h3>
+                            <div className="grid grid-cols-2 gap-1">
                               <WidgetToggle
                                 variant="checkbox"
-                                label="Border"
-                                checked={platformBorderOn}
-                                onChange={(v) =>
-                                  patchPlatformCard(
-                                    v && (platformCard.buttonBorderWidth ?? 1) <= 0
-                                      ? { buttonBorder: true, buttonBorderWidth: 1 }
-                                      : { buttonBorder: v }
-                                  )
-                                }
-                              />
-                              {platformBorderOn && (
-                                <>
-                                  <ColorRow
-                                    label="Border color"
-                                    value={platformButton.borderColor}
-                                    onChange={(hex) => patchPlatformCard({ buttonBorderColor: hex })}
-                                    title="Button border color"
-                                  />
-                                  <MiniSlider
-                                    label="Border opacity"
-                                    min={0}
-                                    max={100}
-                                    value={Math.round(platformButton.borderOpacity * 100)}
-                                    display={`${Math.round(platformButton.borderOpacity * 100)}%`}
-                                    onChange={(v) => patchPlatformCard({ buttonBorderOpacity: v / 100 })}
-                                  />
-                                  <MiniSlider
-                                    label="Border width"
-                                    min={0.5}
-                                    max={4}
-                                    step={0.5}
-                                    value={Math.max(0.5, platformButton.borderWidth)}
-                                    display={`${Math.max(0.5, platformButton.borderWidth)}px`}
-                                    onChange={(v) => patchPlatformCard({ buttonBorderWidth: v })}
-                                  />
-                                </>
-                              )}
-                              <p className="text-[10px] leading-4 text-zinc-500">Solid fills with the accent color. Card surface is a frosted, translucent chip.</p>
-                            </details>
-                          )}
-                          <div className="space-y-1.5">
-                            <span className="block text-[11px] text-zinc-400">Visible data</span>
-                            <div className="grid grid-cols-2 gap-1">
-                              <WidgetToggle variant="checkbox"
                                 label="Avatar"
                                 checked={platformCard.showAvatar !== false}
                                 onChange={(v) => patchPlatformCard({ showAvatar: v })}
                               />
-                              <WidgetToggle variant="checkbox"
+                              <WidgetToggle
+                                variant="checkbox"
                                 label="Name"
                                 checked={platformCard.showName !== false}
                                 onChange={(v) => patchPlatformCard({ showName: v })}
                               />
-                              {(!isRobloxCard || platformCard.subtitle.trim()) && <WidgetToggle variant="checkbox"
-                                label="Subtitle"
-                                checked={platformCard.showSubtitle !== false}
-                                onChange={(v) => patchPlatformCard({ showSubtitle: v })}
-                              />}
-                              <WidgetToggle variant="checkbox"
+                              {(!isRobloxCard || platformCard.subtitle.trim()) && (
+                                <WidgetToggle
+                                  variant="checkbox"
+                                  label="Subtitle"
+                                  checked={platformCard.showSubtitle !== false}
+                                  onChange={(v) => patchPlatformCard({ showSubtitle: v })}
+                                />
+                              )}
+                              <WidgetToggle
+                                variant="checkbox"
                                 label="@handle"
                                 checked={platformCard.showIdentity}
                                 onChange={(v) => patchPlatformCard({ showIdentity: v })}
                               />
-                              {(!isRobloxCard || (!liveRobloxCounts && platformCard.statsText.trim())) && <WidgetToggle variant="checkbox"
-                                label="Stats line"
-                                checked={platformCard.showStats}
-                                onChange={(v) => patchPlatformCard(isRobloxCard && v ? { showStats: true, showFollowers: true } : { showStats: v })}
-                              />}
-                              {(!isRobloxCard || (liveRobloxCounts && robloxVisibleStats?.count !== undefined)) && <WidgetToggle variant="checkbox"
-                                label={platformCardKey === "roblox" ? "Followers" : "Followers / subs"}
-                                checked={(!isRobloxCard || platformCard.showStats) && platformCard.showFollowers !== false}
-                                onChange={(v) => patchPlatformCard(isRobloxCard && v ? { showFollowers: true, showStats: true } : { showFollowers: v })}
-                              />}
-                              {(["github", "youtube"].includes(platformCardKey) || (liveRobloxCounts && robloxVisibleStats?.secondaryCount !== undefined)) && (
-                                <WidgetToggle variant="checkbox"
+                              {(!isRobloxCard || (!liveRobloxCounts && platformCard.statsText.trim())) && (
+                                <WidgetToggle
+                                  variant="checkbox"
+                                  label="Stats line"
+                                  checked={platformCard.showStats}
+                                  onChange={(v) =>
+                                    patchPlatformCard(
+                                      isRobloxCard && v
+                                        ? { showStats: true, showFollowers: true }
+                                        : { showStats: v }
+                                    )
+                                  }
+                                />
+                              )}
+                              {(!isRobloxCard || (liveRobloxCounts && robloxVisibleStats?.count !== undefined)) && (
+                                <WidgetToggle
+                                  variant="checkbox"
+                                  label={platformCardKey === "roblox" ? "Followers" : "Followers / subs"}
+                                  checked={(!isRobloxCard || platformCard.showStats) && platformCard.showFollowers !== false}
+                                  onChange={(v) =>
+                                    patchPlatformCard(
+                                      isRobloxCard && v
+                                        ? { showFollowers: true, showStats: true }
+                                        : { showFollowers: v }
+                                    )
+                                  }
+                                />
+                              )}
+                              {(["github", "youtube"].includes(platformCardKey) ||
+                                (liveRobloxCounts && robloxVisibleStats?.secondaryCount !== undefined)) && (
+                                <WidgetToggle
+                                  variant="checkbox"
                                   label={platformSecondaryStatLabel(platformCardKey)}
                                   checked={(!isRobloxCard || platformCard.showStats) && platformCard.showFriends !== false}
-                                  onChange={(v) => patchPlatformCard(isRobloxCard && v ? { showFriends: true, showStats: true } : { showFriends: v })}
+                                  onChange={(v) =>
+                                    patchPlatformCard(
+                                      isRobloxCard && v
+                                        ? { showFriends: true, showStats: true }
+                                        : { showFriends: v }
+                                    )
+                                  }
                                 />
                               )}
                               {(platformCardKey === "youtube" || robloxVisibleStats?.createdAt) && (
-                                  <WidgetToggle variant="checkbox"
-                                    label="Joined date"
-                                    checked={(!isRobloxCard || robloxDetailsOn) && platformCard.showJoined !== false}
-                                    onChange={(v) => patchPlatformCard(isRobloxCard && v ? { showJoined: true, showRobloxDetails: true } : { showJoined: v })}
-                                  />
+                                <WidgetToggle
+                                  variant="checkbox"
+                                  label="Joined date"
+                                  checked={(!isRobloxCard || robloxDetailsOn) && platformCard.showJoined !== false}
+                                  onChange={(v) =>
+                                    patchPlatformCard(
+                                      isRobloxCard && v
+                                        ? { showJoined: true, showRobloxDetails: true }
+                                        : { showJoined: v }
+                                    )
+                                  }
+                                />
                               )}
                               {(platformCardKey === "youtube" || robloxVisibleStats?.description?.trim()) && (
-                                  <WidgetToggle variant="checkbox"
-                                    label="Description"
-                                    checked={(!isRobloxCard || robloxDetailsOn) && platformCard.showDescription !== false}
-                                    onChange={(v) => patchPlatformCard(isRobloxCard && v ? { showDescription: true, showRobloxDetails: true } : { showDescription: v })}
-                                  />
+                                <WidgetToggle
+                                  variant="checkbox"
+                                  label="Description"
+                                  checked={(!isRobloxCard || robloxDetailsOn) && platformCard.showDescription !== false}
+                                  onChange={(v) =>
+                                    patchPlatformCard(
+                                      isRobloxCard && v
+                                        ? { showDescription: true, showRobloxDetails: true }
+                                        : { showDescription: v }
+                                    )
+                                  }
+                                />
                               )}
                               {isRobloxCard && robloxVisibleStats?.followingCount !== undefined && (
-                                  <WidgetToggle variant="checkbox"
-                                    label="Following"
-                                    checked={robloxDetailsOn && platformCard.showFollowing !== false}
-                                    onChange={(v) => patchPlatformCard(v ? { showFollowing: true, showRobloxDetails: true } : { showFollowing: false })}
-                                  />
+                                <WidgetToggle
+                                  variant="checkbox"
+                                  label="Following"
+                                  checked={robloxDetailsOn && platformCard.showFollowing !== false}
+                                  onChange={(v) =>
+                                    patchPlatformCard(
+                                      v
+                                        ? { showFollowing: true, showRobloxDetails: true }
+                                        : { showFollowing: false }
+                                    )
+                                  }
+                                />
                               )}
                               {isRobloxCard && robloxVisibleStats?.verified && platformCard.showName !== false && (
-                                  <WidgetToggle variant="checkbox"
-                                    label="Verified"
-                                    checked={robloxDetailsOn && platformCard.showVerified !== false}
-                                    onChange={(v) => patchPlatformCard(v ? { showVerified: true, showRobloxDetails: true } : { showVerified: false })}
-                                  />
+                                <WidgetToggle
+                                  variant="checkbox"
+                                  label="Verified"
+                                  checked={robloxDetailsOn && platformCard.showVerified !== false}
+                                  onChange={(v) =>
+                                    patchPlatformCard(
+                                      v
+                                        ? { showVerified: true, showRobloxDetails: true }
+                                        : { showVerified: false }
+                                    )
+                                  }
+                                />
                               )}
                               {platformActionMode === "button" && (
-                                <WidgetToggle variant="checkbox"
+                                <WidgetToggle
+                                  variant="checkbox"
                                   label="Action button"
                                   checked={platformCard.showButton}
                                   onChange={(v) => patchPlatformCard({ showButton: v })}
                                 />
                               )}
                             </div>
-                          </div>
+                          </section>
+
+                          <section className="dl-card" data-sidebar-group data-sidebar-category="appearance">
+                            <h3 className="dl-card-title">Card layout &amp; action</h3>
+                            <div className="space-y-3">
+                              <WidgetDesignSelect
+                                value={platformCard.cardStyle ?? "default"}
+                                options={[
+                                  { value: "default", label: "Default card" },
+                                  { value: "minimal", label: "Minimal row" },
+                                  { value: "anchor", label: "Slim bar" },
+                                ]}
+                                onChange={(v) =>
+                                  patchPlatformCard({
+                                    cardStyle: v as "default" | "minimal" | "anchor",
+                                  })
+                                }
+                              />
+                              <div className="dl-field">
+                                <span className="dl-field-label">Action</span>
+                                <div className="dl-choice-grid" role="group" aria-label="Card action display">
+                                  {(["button", "icon"] as const).map((mode) => (
+                                    <button
+                                      key={mode}
+                                      type="button"
+                                      aria-pressed={platformActionMode === mode}
+                                      onClick={() => patchPlatformCard({ actionDisplay: mode })}
+                                      className="dl-choice"
+                                    >
+                                      {mode === "button" ? "Button" : "Arrow icon"}
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+                              {platformActionMode === "button" && platformCard.showButton && (
+                                <details className="dl-fold">
+                                  <summary>Button style</summary>
+                                  <div className="space-y-3">
+                                    <div className="dl-field">
+                                      <span className="dl-field-label">Surface</span>
+                                      <div role="group" aria-label="Button surface" className="dl-choice-grid">
+                                        {(["solid", "card"] as const).map((mode) => (
+                                          <button
+                                            key={mode}
+                                            type="button"
+                                            aria-pressed={platformButton.surface === mode}
+                                            onClick={() => patchPlatformCard({ buttonSurface: mode })}
+                                            className="dl-choice"
+                                          >
+                                            {mode === "solid" ? "Solid" : "Card surface"}
+                                          </button>
+                                        ))}
+                                      </div>
+                                    </div>
+                                    <ColorRow
+                                      label="Button color"
+                                      value={platformButton.color}
+                                      onChange={(hex) => patchPlatformCard({ buttonColor: hex })}
+                                      title="Button color"
+                                    />
+                                    <MiniSlider
+                                      label="Button opacity"
+                                      min={0}
+                                      max={100}
+                                      value={Math.round(platformButton.opacity * 100)}
+                                      display={`${Math.round(platformButton.opacity * 100)}%`}
+                                      onChange={(v) => patchPlatformCard({ buttonOpacity: v / 100 })}
+                                    />
+                                    <MiniSlider
+                                      label="Button blur"
+                                      min={0}
+                                      max={24}
+                                      value={Math.min(24, Math.round(platformButton.blur))}
+                                      display={`${Math.round(platformButton.blur)}px`}
+                                      onChange={(v) => patchPlatformCard({ buttonBlur: v })}
+                                    />
+                                    <WidgetToggle
+                                      label="Button border"
+                                      checked={platformBorderOn}
+                                      onChange={(v) =>
+                                        patchPlatformCard(
+                                          v && (platformCard.buttonBorderWidth ?? 1) <= 0
+                                            ? { buttonBorder: true, buttonBorderWidth: 1 }
+                                            : { buttonBorder: v }
+                                        )
+                                      }
+                                    />
+                                    {platformBorderOn && (
+                                      <div className="dl-well">
+                                        <ColorRow
+                                          label="Border color"
+                                          value={platformButton.borderColor}
+                                          onChange={(hex) => patchPlatformCard({ buttonBorderColor: hex })}
+                                          title="Button border color"
+                                        />
+                                        <MiniSlider
+                                          label="Border opacity"
+                                          min={0}
+                                          max={100}
+                                          value={Math.round(platformButton.borderOpacity * 100)}
+                                          display={`${Math.round(platformButton.borderOpacity * 100)}%`}
+                                          onChange={(v) => patchPlatformCard({ buttonBorderOpacity: v / 100 })}
+                                        />
+                                        <MiniSlider
+                                          label="Border width"
+                                          min={0.5}
+                                          max={4}
+                                          step={0.5}
+                                          value={Math.max(0.5, platformButton.borderWidth)}
+                                          display={`${Math.max(0.5, platformButton.borderWidth)}px`}
+                                          onChange={(v) => patchPlatformCard({ buttonBorderWidth: v })}
+                                        />
+                                      </div>
+                                    )}
+                                  </div>
+                                </details>
+                              )}
+                            </div>
+                          </section>
                         </>
                       )}
+
                       {wId === "discord_presence" && (
-                        <div className="space-y-3">
-                          <WidgetToggle label="Spotify activity" checked={config.discord.showSpotify} onChange={(v) => patch((p) => ({ ...p, discord: { ...p.discord, showSpotify:v } }))} />
-                          <WidgetToggle label="Games and apps" checked={config.discord.showActivities} onChange={(v) => patch((p) => ({ ...p, discord: { ...p.discord, showActivities:v } }))} />
-                          {config.discord.showSpotify && <>
-                            <WidgetDesignSelect label="Spotify style" value={config.discord.spotifyStyle} options={[{value:"glass",label:"Glass"},{value:"minimal",label:"Minimal"},{value:"vinyl",label:"Vinyl"},{value:"banner",label:"Banner"}]} onChange={(v) => patch((p) => ({ ...p, discord: { ...p.discord, spotifyStyle:v as ProfileConfig["discord"]["spotifyStyle"] } }))} />
-                            <label className="block text-[11px] text-zinc-400">Header text<input maxLength={40} value={config.discord.spotifyLabel} onChange={(e) => patch((p) => ({ ...p, discord: { ...p.discord, spotifyLabel:e.target.value } }))} className="mt-1 w-full rounded-lg dl-glass-btn p-2 text-white outline-none focus:ring-1 focus:ring-white/60" /></label>
-                            <div className="flex items-center justify-between text-[11px] text-zinc-400"><span>Spotify accent</span><StudioColorPicker value={config.discord.spotifyColor} onChange={(v) => patch((p) => ({ ...p, discord: { ...p.discord, spotifyColor:v } }))} compact title="Spotify accent" /></div>
-                            <WidgetToggle label="Match profile to cover" checked={config.discord.spotifyColorSync} onChange={(v) => patch((p) => ({ ...p, discord: { ...p.discord, spotifyColorSync:v } }))} />
-                            <WidgetToggle label="Cover" checked={config.discord.spotifyShowCover} onChange={(v) => patch((p) => ({ ...p, discord: { ...p.discord, spotifyShowCover:v } }))} />
-                            <WidgetToggle label="Progress" checked={config.discord.spotifyShowProgress} onChange={(v) => patch((p) => ({ ...p, discord: { ...p.discord, spotifyShowProgress:v } }))} />
-                            <WidgetToggle label="Equalizer" checked={config.discord.spotifyShowEqualizer} onChange={(v) => patch((p) => ({ ...p, discord: { ...p.discord, spotifyShowEqualizer:v } }))} />
-                            <WidgetToggle label="Open track on click" checked={config.discord.spotifyClickable} onChange={(v) => patch((p) => ({ ...p, discord: { ...p.discord, spotifyClickable:v } }))} />
-                          </>}
-                        </div>
+                        <>
+                          <section className="dl-card" data-sidebar-group data-sidebar-category="info">
+                            <h3 className="dl-card-title">Discord presence</h3>
+                            <div className="space-y-2.5">
+                              {!discordVerified ? (
+                                <div className="dl-well">
+                                  <p className="text-[11px] leading-relaxed text-zinc-400">
+                                    Connect Discord in Settings to sync live presence, avatar and decoration.
+                                  </p>
+                                  {onConnectDiscord && (
+                                    <button
+                                      type="button"
+                                      onClick={onConnectDiscord}
+                                      className="dl-action-btn"
+                                    >
+                                      Open Discord Settings
+                                    </button>
+                                  )}
+                                </div>
+                              ) : (
+                                <div className="dl-well">
+                                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                                    <span className="truncate font-medium text-white">
+                                      {discordUsername ? `@${discordUsername}` : "Discord account"}
+                                    </span>
+                                    <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-400/10 px-2 py-0.5 text-[10px] text-emerald-300">
+                                      <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                                      Linked
+                                    </span>
+                                  </div>
+                                  {discordInGuild === false && (
+                                    <p className="text-[10.5px] leading-snug text-amber-200/85">
+                                      Join the DEATHLOG Discord server to sync live presence.
+                                    </p>
+                                  )}
+                                </div>
+                              )}
+                              <WidgetToggle
+                                label="Show Discord on profile"
+                                checked={config.discord.enabled}
+                                onChange={(v) =>
+                                  patch((p) => ({ ...p, discord: { ...p.discord, enabled: v } }))
+                                }
+                              />
+                              <WidgetToggle
+                                label="Show live activity card"
+                                checked={config.discord.showCard}
+                                onChange={(v) =>
+                                  patch((p) => ({ ...p, discord: { ...p.discord, showCard: v } }))
+                                }
+                              />
+                              <WidgetToggle
+                                label="Games &amp; apps (Rich Presence)"
+                                checked={config.discord.showActivities}
+                                onChange={(v) =>
+                                  patch((p) => ({ ...p, discord: { ...p.discord, showActivities: v } }))
+                                }
+                              />
+                              <WidgetToggle
+                                label="Spotify now playing"
+                                checked={config.discord.showSpotify}
+                                onChange={(v) =>
+                                  patch((p) => ({ ...p, discord: { ...p.discord, showSpotify: v } }))
+                                }
+                              />
+                            </div>
+                          </section>
+
+                          {config.discord.showSpotify && (
+                            <section className="dl-card" data-sidebar-group data-sidebar-category="appearance">
+                              <h3 className="dl-card-title">Spotify card</h3>
+                              <div className="space-y-3">
+                                <div className="dl-field">
+                                  <span className="dl-field-label">Style</span>
+                                  <div className="dl-choice-grid" role="group" aria-label="Spotify style">
+                                    {(
+                                      [
+                                        { id: "glass", label: "Glass" },
+                                        { id: "banner", label: "Banner" },
+                                        { id: "vinyl", label: "Vinyl" },
+                                        { id: "minimal", label: "Minimal" },
+                                      ] as const
+                                    ).map((st) => (
+                                      <button
+                                        key={st.id}
+                                        type="button"
+                                        aria-pressed={config.discord.spotifyStyle === st.id}
+                                        onClick={() =>
+                                          patch((p) => ({
+                                            ...p,
+                                            discord: { ...p.discord, spotifyStyle: st.id },
+                                          }))
+                                        }
+                                        className="dl-choice"
+                                      >
+                                        {st.label}
+                                      </button>
+                                    ))}
+                                  </div>
+                                </div>
+                                <label className="dl-field">
+                                  <span className="dl-field-label">Header text</span>
+                                  <input
+                                    maxLength={40}
+                                    value={config.discord.spotifyLabel}
+                                    placeholder="Listening to Spotify"
+                                    onChange={(e) =>
+                                      patch((p) => ({
+                                        ...p,
+                                        discord: { ...p.discord, spotifyLabel: e.target.value },
+                                      }))
+                                    }
+                                    className="dl-glass-btn w-full text-white outline-none"
+                                  />
+                                </label>
+                                <ColorRow
+                                  label="Spotify accent"
+                                  value={config.discord.spotifyColor}
+                                  onChange={(v) =>
+                                    patch((p) => ({ ...p, discord: { ...p.discord, spotifyColor: v } }))
+                                  }
+                                  title="Spotify accent"
+                                />
+                                <div className="space-y-1">
+                                  <WidgetToggle
+                                    label="Album cover art"
+                                    checked={config.discord.spotifyShowCover}
+                                    onChange={(v) =>
+                                      patch((p) => ({ ...p, discord: { ...p.discord, spotifyShowCover: v } }))
+                                    }
+                                  />
+                                  <WidgetToggle
+                                    label="Progress bar &amp; time"
+                                    checked={config.discord.spotifyShowProgress}
+                                    onChange={(v) =>
+                                      patch((p) => ({ ...p, discord: { ...p.discord, spotifyShowProgress: v } }))
+                                    }
+                                  />
+                                  <WidgetToggle
+                                    label="Animated equalizer"
+                                    checked={config.discord.spotifyShowEqualizer}
+                                    onChange={(v) =>
+                                      patch((p) => ({ ...p, discord: { ...p.discord, spotifyShowEqualizer: v } }))
+                                    }
+                                  />
+                                  <WidgetToggle
+                                    label="Click to open in Spotify"
+                                    checked={config.discord.spotifyClickable}
+                                    onChange={(v) =>
+                                      patch((p) => ({ ...p, discord: { ...p.discord, spotifyClickable: v } }))
+                                    }
+                                  />
+                                  <WidgetToggle
+                                    label="Match profile accent to cover"
+                                    checked={config.discord.spotifyColorSync}
+                                    onChange={(v) =>
+                                      patch((p) => ({ ...p, discord: { ...p.discord, spotifyColorSync: v } }))
+                                    }
+                                  />
+                                </div>
+                              </div>
+                            </section>
+                          )}
+                        </>
                       )}
+
                       {wId === "discord_server" && (() => {
                         const patchDiscordWidget = (
                           updates: Partial<NonNullable<ProfileConfig["widgets"]>>
@@ -5915,115 +6640,139 @@ export function CustomCanvasStudio({
                           joinPos <= 33 ? "Left" : joinPos >= 67 ? "Right" : "Center";
                         return (
                           <>
-                            <label className="block text-[11px] text-zinc-400">Invite code<input key={config.discord.serverInvite} maxLength={120} defaultValue={config.discord.serverInvite} onBlur={(e) => { const serverInvite = e.target.value.trim(); patch((p) => ({ ...p, discord: { ...p.discord, serverInvite } })); }} onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }} className="mt-1 w-full rounded-lg dl-glass-btn p-2 text-white outline-none focus:ring-1 focus:ring-white/60" /></label>
-                            <label className="block text-[11px] text-zinc-400">Button text<input maxLength={24} value={config.widgets.discordServerButtonLabel ?? "Join"} onChange={(e) => patchDiscordWidget({ discordServerButtonLabel:e.target.value })} className="mt-1 w-full rounded-lg dl-glass-btn p-2 text-white outline-none focus:ring-1 focus:ring-white/60" /></label>
-                            <WidgetDesignSelect
-                              value={config.widgets?.discordServerLayout ?? "compact"}
-                              options={[
-                                { value: "compact", label: "Compact row" },
-                                { value: "card", label: "Horizontal card" },
-                              ]}
-                              onChange={(v) =>
-                                patchDiscordWidget({
-                                  discordServerLayout: v as "compact" | "card",
-                                })
-                              }
-                            />
-                            <div className="space-y-1.5">
-                              <span className="block text-[11px] text-zinc-400">Action</span>
-                              <div className="grid grid-cols-2 gap-1">
-                                {(["button", "icon"] as const).map((mode) => {
-                                  const active =
-                                    (config.widgets?.discordServerActionDisplay ?? "button") === mode;
-                                  return (
-                                    <button
-                                      key={mode}
-                                      type="button"
-                                      onClick={() =>
-                                        patchDiscordWidget({ discordServerActionDisplay: mode })
-                                      }
-                                      className={`py-1 rounded-lg text-[10px] font-medium cursor-pointer ${
-                                        active
-                                          ? "dl-glass-btn dl-glass-btn-on text-white"
-                                          : "dl-glass-btn text-zinc-300 hover:text-white"
-                                      }`}
-                                    >
-                                      {mode === "button" ? "Button" : "Arrow icon"}
-                                    </button>
-                                  );
-                                })}
+                            <section className="dl-card" data-sidebar-group data-sidebar-category="info">
+                              <h3 className="dl-card-title">Server details</h3>
+                              <div className="space-y-2.5">
+                                <label className="dl-field">
+                                  <span className="dl-field-label">Invite code</span>
+                                  <input
+                                    key={config.discord.serverInvite}
+                                    maxLength={120}
+                                    defaultValue={config.discord.serverInvite}
+                                    onBlur={(e) => {
+                                      const serverInvite = e.target.value.trim();
+                                      patch((p) => ({ ...p, discord: { ...p.discord, serverInvite } }));
+                                    }}
+                                    onKeyDown={(e) => {
+                                      if (e.key === "Enter") e.currentTarget.blur();
+                                    }}
+                                    className="dl-glass-btn w-full text-white outline-none"
+                                  />
+                                </label>
+                                <label className="dl-field">
+                                  <span className="dl-field-label">Button text</span>
+                                  <input
+                                    maxLength={24}
+                                    value={config.widgets.discordServerButtonLabel ?? "Join"}
+                                    onChange={(e) =>
+                                      patchDiscordWidget({ discordServerButtonLabel: e.target.value })
+                                    }
+                                    className="dl-glass-btn w-full text-white outline-none"
+                                  />
+                                </label>
                               </div>
-                            </div>
-                            {(config.widgets?.discordServerLayout ?? "compact") === "compact" && (
-                              <MiniSlider
-                                label="Join position"
-                                value={joinPos}
-                                min={0}
-                                max={100}
-                                step={1}
-                                display={joinLabel}
-                                onChange={(v) =>
-                                  patchDiscordWidget({ discordServerButtonPosition: v })
-                                }
-                              />
-                            )}
-                            <div className="space-y-1.5">
-                              <span className="block text-[11px] text-zinc-400">Visible data</span>
+                            </section>
+
+                            <section className="dl-card" data-sidebar-group data-sidebar-category="info">
+                              <h3 className="dl-card-title">Visible data</h3>
                               <div className="grid grid-cols-2 gap-1">
                                 <WidgetToggle
+                                  variant="checkbox"
                                   label="Server stats"
                                   checked={config.widgets?.discordServerShowStats ?? true}
-                                  onChange={(v) =>
-                                    patchDiscordWidget({ discordServerShowStats: v })
-                                  }
+                                  onChange={(v) => patchDiscordWidget({ discordServerShowStats: v })}
                                 />
                                 <WidgetToggle
+                                  variant="checkbox"
                                   label="Online"
                                   checked={config.widgets?.discordServerShowOnline ?? true}
-                                  onChange={(v) =>
-                                    patchDiscordWidget({ discordServerShowOnline: v })
-                                  }
+                                  onChange={(v) => patchDiscordWidget({ discordServerShowOnline: v })}
                                 />
                                 <WidgetToggle
+                                  variant="checkbox"
                                   label="Members"
                                   checked={config.widgets?.discordServerShowMembers ?? true}
-                                  onChange={(v) =>
-                                    patchDiscordWidget({ discordServerShowMembers: v })
-                                  }
+                                  onChange={(v) => patchDiscordWidget({ discordServerShowMembers: v })}
                                 />
                                 <WidgetToggle
+                                  variant="checkbox"
                                   label="Icon"
                                   checked={config.widgets?.discordServerShowIcon ?? true}
-                                  onChange={(v) =>
-                                    patchDiscordWidget({ discordServerShowIcon: v })
-                                  }
+                                  onChange={(v) => patchDiscordWidget({ discordServerShowIcon: v })}
                                 />
                                 <WidgetToggle
+                                  variant="checkbox"
                                   label="Name"
                                   checked={config.widgets?.discordServerShowName ?? true}
-                                  onChange={(v) =>
-                                    patchDiscordWidget({ discordServerShowName: v })
-                                  }
+                                  onChange={(v) => patchDiscordWidget({ discordServerShowName: v })}
                                 />
                                 <WidgetToggle
+                                  variant="checkbox"
                                   label="Description"
                                   checked={Boolean(config.widgets?.discordServerShowDescription)}
-                                  onChange={(v) =>
-                                    patchDiscordWidget({ discordServerShowDescription: v })
-                                  }
+                                  onChange={(v) => patchDiscordWidget({ discordServerShowDescription: v })}
                                 />
                                 <WidgetToggle
+                                  variant="checkbox"
                                   label="Banner"
                                   checked={config.widgets?.discordServerShowBanner ?? true}
-                                  onChange={(v) =>
-                                    patchDiscordWidget({ discordServerShowBanner: v })
-                                  }
+                                  onChange={(v) => patchDiscordWidget({ discordServerShowBanner: v })}
                                 />
                               </div>
-                            </div>
+                            </section>
+
+                            <section className="dl-card" data-sidebar-group data-sidebar-category="appearance">
+                              <h3 className="dl-card-title">Card layout</h3>
+                              <div className="space-y-3">
+                                <WidgetDesignSelect
+                                  value={config.widgets?.discordServerLayout ?? "compact"}
+                                  options={[
+                                    { value: "compact", label: "Compact row" },
+                                    { value: "card", label: "Horizontal card" },
+                                  ]}
+                                  onChange={(v) =>
+                                    patchDiscordWidget({ discordServerLayout: v as "compact" | "card" })
+                                  }
+                                />
+                                <div className="dl-field">
+                                  <span className="dl-field-label">Action</span>
+                                  <div className="dl-choice-grid" role="group" aria-label="Server action display">
+                                    {(["button", "icon"] as const).map((mode) => (
+                                      <button
+                                        key={mode}
+                                        type="button"
+                                        aria-pressed={
+                                          (config.widgets?.discordServerActionDisplay ?? "button") === mode
+                                        }
+                                        onClick={() =>
+                                          patchDiscordWidget({ discordServerActionDisplay: mode })
+                                        }
+                                        className="dl-choice"
+                                      >
+                                        {mode === "button" ? "Button" : "Arrow icon"}
+                                      </button>
+                                    ))}
+                                  </div>
+                                </div>
+                                {(config.widgets?.discordServerLayout ?? "compact") === "compact" && (
+                                  <MiniSlider
+                                    label="Join position"
+                                    value={joinPos}
+                                    min={0}
+                                    max={100}
+                                    step={1}
+                                    display={joinLabel}
+                                    onChange={(v) =>
+                                      patchDiscordWidget({ discordServerButtonPosition: v })
+                                    }
+                                  />
+                                )}
+                              </div>
+                            </section>
                           </>
                         );
                       })()}
+
                       {wId === "quote" && (() => {
                         const q = config.widgets?.quote;
                         if (!q) return null;
@@ -6037,75 +6786,100 @@ export function CustomCanvasStudio({
                           }));
                         return (
                           <>
-                            <label className="block text-[11px] text-zinc-400">
-                              Quote
-                              <textarea
-                                autoFocus
-                                maxLength={180}
-                                value={q.text}
-                                onChange={(e) => patchQuote({ text: e.target.value })}
-                                className="mt-1 w-full min-h-20 rounded-lg dl-glass-btn p-2 text-white outline-none focus:ring-1 focus:ring-white/60"
-                              />
-                            </label>
-                            {([ {key:"label", label:"Label", max:32}, {key:"author", label:"Author", max:48} ] as const).map(({key,label,max}) => <label key={key} className="block text-[11px] text-zinc-400">{label}<input maxLength={max} value={q[key]} onChange={(e) => patchQuote({[key]:e.target.value})} className="mt-1 w-full rounded-lg dl-glass-btn p-2 text-white outline-none focus:ring-1 focus:ring-white/60" /></label>)}
-                            <WidgetDesignSelect
-                              value={q.style ?? "glass"}
-                              options={[
-                                { value: "glass", label: "Glass card" },
-                                { value: "minimal", label: "Minimal line" },
-                                { value: "pill", label: "Pill" },
-                              ]}
-                              onChange={(v) =>
-                                patchQuote({ style: v as "glass" | "minimal" | "pill" })
-                              }
-                            />
-                            {(q.style ?? "glass") !== "minimal" && (() => {
-                              const style = q.style ?? "glass";
-                              const iconSize = quoteIconSizeFor(style, q.iconSize);
-                              const iconOffsetY = quoteIconOffsetFor(q.iconOffsetY);
-                              return (
-                                <>
-                                  <MiniSlider
-                                    label="Icon size"
-                                    ariaLabel="Quote icon size"
-                                    value={iconSize}
-                                    min={QUOTE_ICON_MIN_SIZE}
-                                    max={QUOTE_ICON_MAX_SIZE}
-                                    step={1}
-                                    display={`${iconSize}px`}
-                                    onChange={(v) => patchQuote({ iconSize: v })}
+                            <section className="dl-card" data-sidebar-group data-sidebar-category="info">
+                              <h3 className="dl-card-title">Quote content</h3>
+                              <div className="space-y-2.5">
+                                <label className="dl-field">
+                                  <span className="dl-field-label">Quote</span>
+                                  <textarea
+                                    maxLength={180}
+                                    value={q.text}
+                                    onChange={(e) => patchQuote({ text: e.target.value })}
+                                    className="dl-glass-btn min-h-20 w-full text-white outline-none"
                                   />
-                                  <MiniSlider
-                                    label="Icon vertical position"
-                                    ariaLabel="Quote icon vertical position"
-                                    value={iconOffsetY}
-                                    min={QUOTE_ICON_MIN_OFFSET}
-                                    max={QUOTE_ICON_MAX_OFFSET}
-                                    step={1}
-                                    display={formatQuoteIconOffset(iconOffsetY)}
-                                    onChange={(v) => patchQuote({ iconOffsetY: v })}
+                                </label>
+                                {(
+                                  [
+                                    { key: "label", label: "Label", max: 32 },
+                                    { key: "author", label: "Author", max: 48 },
+                                  ] as const
+                                ).map(({ key, label, max }) => (
+                                  <label key={key} className="dl-field">
+                                    <span className="dl-field-label">{label}</span>
+                                    <input
+                                      maxLength={max}
+                                      value={q[key]}
+                                      onChange={(e) => patchQuote({ [key]: e.target.value })}
+                                      className="dl-glass-btn w-full text-white outline-none"
+                                    />
+                                  </label>
+                                ))}
+                                <div className="grid grid-cols-2 gap-1 pt-1">
+                                  <WidgetToggle
+                                    variant="checkbox"
+                                    label="Show label"
+                                    checked={q.showLabel !== false}
+                                    onChange={(v) => patchQuote({ showLabel: v })}
                                   />
-                                </>
-                              );
-                            })()}
-                            <div className="space-y-1.5">
-                              <span className="block text-[11px] text-zinc-400">Visible data</span>
-                              <div className="grid grid-cols-2 gap-1">
-                                <WidgetToggle
-                                  label="Label"
-                                  checked={q.showLabel !== false}
-                                  onChange={(v) => patchQuote({ showLabel: v })}
-                                />
-                                <WidgetToggle
-                                  label="Author"
-                                  checked={q.showAuthor !== false}
-                                  onChange={(v) => patchQuote({ showAuthor: v })}
-                                />
+                                  <WidgetToggle
+                                    variant="checkbox"
+                                    label="Show author"
+                                    checked={q.showAuthor !== false}
+                                    onChange={(v) => patchQuote({ showAuthor: v })}
+                                  />
+                                </div>
                               </div>
-                            </div>
+                            </section>
+
+                            <section className="dl-card" data-sidebar-group data-sidebar-category="appearance">
+                              <h3 className="dl-card-title">Quote style</h3>
+                              <div className="space-y-3">
+                                <WidgetDesignSelect
+                                  value={q.style ?? "glass"}
+                                  options={[
+                                    { value: "glass", label: "Glass card" },
+                                    { value: "minimal", label: "Minimal line" },
+                                    { value: "pill", label: "Pill" },
+                                  ]}
+                                  onChange={(v) =>
+                                    patchQuote({ style: v as "glass" | "minimal" | "pill" })
+                                  }
+                                />
+                                {(q.style ?? "glass") !== "minimal" && (() => {
+                                  const style = q.style ?? "glass";
+                                  const iconSize = quoteIconSizeFor(style, q.iconSize);
+                                  const iconOffsetY = quoteIconOffsetFor(q.iconOffsetY);
+                                  return (
+                                    <>
+                                      <MiniSlider
+                                        label="Icon size"
+                                        ariaLabel="Quote icon size"
+                                        value={iconSize}
+                                        min={QUOTE_ICON_MIN_SIZE}
+                                        max={QUOTE_ICON_MAX_SIZE}
+                                        step={1}
+                                        display={`${iconSize}px`}
+                                        onChange={(v) => patchQuote({ iconSize: v })}
+                                      />
+                                      <MiniSlider
+                                        label="Icon vertical offset"
+                                        ariaLabel="Quote icon vertical position"
+                                        value={iconOffsetY}
+                                        min={QUOTE_ICON_MIN_OFFSET}
+                                        max={QUOTE_ICON_MAX_OFFSET}
+                                        step={1}
+                                        display={formatQuoteIconOffset(iconOffsetY)}
+                                        onChange={(v) => patchQuote({ iconOffsetY: v })}
+                                      />
+                                    </>
+                                  );
+                                })()}
+                              </div>
+                            </section>
                           </>
                         );
                       })()}
+
                       {wId === "countdown" && (() => {
                         const cd = config.widgets?.countdown;
                         if (!cd) return null;
@@ -6119,62 +6893,120 @@ export function CustomCanvasStudio({
                           }));
                         return (
                           <>
-                            {([ {key:"title", label:"Title", max:48}, {key:"targetDate", label:"Target date", max:40}, {key:"completedText", label:"Completed text", max:48} ] as const).map(({key,label,max}) => <label key={key} className="block text-[11px] text-zinc-400">{label}<input maxLength={max} value={cd[key]} onChange={(e) => patchCountdown({[key]:e.target.value})} className="mt-1 w-full rounded-lg dl-glass-btn p-2 text-white outline-none focus:ring-1 focus:ring-white/60" /></label>)}
-                            <WidgetDesignSelect
-                              value={cd.style ?? "glass"}
-                              options={[
-                                { value: "glass", label: "Glass card" },
-                                { value: "compact", label: "Compact row" },
-                              ]}
-                              onChange={(v) =>
-                                patchCountdown({ style: v as "glass" | "compact" })
-                              }
-                            />
-                            <div className="space-y-1.5">
-                              <span className="block text-[11px] text-zinc-400">Visible data</span>
-                              <div className="grid grid-cols-2 gap-1">
-                                <WidgetToggle
-                                  label="Title"
-                                  checked={cd.showTitle !== false}
-                                  onChange={(v) => patchCountdown({ showTitle: v })}
-                                />
-                                <WidgetToggle
-                                  label="Target date"
-                                  checked={cd.showTargetDate !== false}
-                                  onChange={(v) => patchCountdown({ showTargetDate: v })}
-                                />
+                            <section className="dl-card" data-sidebar-group data-sidebar-category="info">
+                              <h3 className="dl-card-title">Countdown</h3>
+                              <div className="space-y-2.5">
+                                {(
+                                  [
+                                    { key: "title", label: "Title", max: 48 },
+                                    { key: "targetDate", label: "Target date", max: 40 },
+                                    { key: "completedText", label: "Completed text", max: 48 },
+                                  ] as const
+                                ).map(({ key, label, max }) => (
+                                  <label key={key} className="dl-field">
+                                    <span className="dl-field-label">{label}</span>
+                                    <input
+                                      maxLength={max}
+                                      value={cd[key]}
+                                      onChange={(e) => patchCountdown({ [key]: e.target.value })}
+                                      className="dl-glass-btn w-full text-white outline-none"
+                                    />
+                                  </label>
+                                ))}
+                                <div className="grid grid-cols-2 gap-1 pt-1">
+                                  <WidgetToggle
+                                    variant="checkbox"
+                                    label="Show title"
+                                    checked={cd.showTitle !== false}
+                                    onChange={(v) => patchCountdown({ showTitle: v })}
+                                  />
+                                  <WidgetToggle
+                                    variant="checkbox"
+                                    label="Show date"
+                                    checked={cd.showTargetDate !== false}
+                                    onChange={(v) => patchCountdown({ showTargetDate: v })}
+                                  />
+                                </div>
                               </div>
-                            </div>
+                            </section>
+                            <section className="dl-card" data-sidebar-group data-sidebar-category="appearance">
+                              <h3 className="dl-card-title">Countdown style</h3>
+                              <WidgetDesignSelect
+                                value={cd.style ?? "glass"}
+                                options={[
+                                  { value: "glass", label: "Glass card" },
+                                  { value: "compact", label: "Compact row" },
+                                ]}
+                                onChange={(v) => patchCountdown({ style: v as "glass" | "compact" })}
+                              />
+                            </section>
                           </>
                         );
                       })()}
+
                       {wId === "visualizer" && (() => {
                         const vz = config.widgets?.visualizer;
                         if (!vz) return null;
                         return (
-                          <div className="space-y-3"><label className="block text-[11px] text-zinc-400">Title<input maxLength={40} value={vz.title} onChange={(e) => patch((p) => ({...p, widgets:{...p.widgets, visualizer:{...(p.widgets.visualizer ?? vz), title:e.target.value}}}))} className="mt-1 w-full rounded-lg dl-glass-btn p-2 text-white outline-none focus:ring-1 focus:ring-white/60" /></label><div className="flex items-center justify-between text-[11px] text-zinc-400"><span>Visualizer color</span><StudioColorPicker value={vz.color} onChange={(hex) => patch((p) => ({...p, widgets:{...p.widgets, visualizer:{...(p.widgets.visualizer ?? vz), color:hex}}}))} compact title="Visualizer color" /></div><WidgetDesignSelect
-                            label="Visualizer style"
-                            value={vz.barsStyle ?? "bars"}
-                            options={[
-                              { value: "bars", label: "Bars" },
-                              { value: "wave", label: "Wave" },
-                              { value: "pulse", label: "Pulse dots" },
-                            ]}
-                            onChange={(v) =>
-                              patch((p) => ({
-                                ...p,
-                                widgets: {
-                                  ...p.widgets,
-                                  visualizer: {
-                                    ...(p.widgets?.visualizer ?? vz),
-                                    barsStyle: v as "bars" | "wave" | "pulse",
-                                  },
-                                },
-                              }))
-                            }
-                          /></div>
+                          <section className="dl-card" data-sidebar-group data-sidebar-category="appearance">
+                            <h3 className="dl-card-title">Visualizer</h3>
+                            <div className="space-y-3">
+                              <label className="dl-field">
+                                <span className="dl-field-label">Title</span>
+                                <input
+                                  maxLength={40}
+                                  value={vz.title}
+                                  onChange={(e) =>
+                                    patch((p) => ({
+                                      ...p,
+                                      widgets: {
+                                        ...p.widgets,
+                                        visualizer: { ...(p.widgets.visualizer ?? vz), title: e.target.value },
+                                      },
+                                    }))
+                                  }
+                                  className="dl-glass-btn w-full text-white outline-none"
+                                />
+                              </label>
+                              <ColorRow
+                                label="Visualizer color"
+                                value={vz.color}
+                                onChange={(hex) =>
+                                  patch((p) => ({
+                                    ...p,
+                                    widgets: {
+                                      ...p.widgets,
+                                      visualizer: { ...(p.widgets.visualizer ?? vz), color: hex },
+                                    },
+                                  }))
+                                }
+                              />
+                              <WidgetDesignSelect
+                                label="Style"
+                                value={vz.barsStyle ?? "bars"}
+                                options={[
+                                  { value: "bars", label: "Bars" },
+                                  { value: "wave", label: "Wave" },
+                                  { value: "pulse", label: "Pulse dots" },
+                                ]}
+                                onChange={(v) =>
+                                  patch((p) => ({
+                                    ...p,
+                                    widgets: {
+                                      ...p.widgets,
+                                      visualizer: {
+                                        ...(p.widgets?.visualizer ?? vz),
+                                        barsStyle: v as "bars" | "wave" | "pulse",
+                                      },
+                                    },
+                                  }))
+                                }
+                              />
+                            </div>
+                          </section>
                         );
                       })()}
+
                       {wId === "milestone" && (() => {
                         const ms = config.widgets?.milestone;
                         if (!ms) return null;
@@ -6185,136 +7017,302 @@ export function CustomCanvasStudio({
                           }));
                         return (
                           <>
-                            <label className="block text-[11px] text-zinc-400">Goal label<input maxLength={48} value={ms.label} onChange={(e) => patchMs({ label:e.target.value })} className="mt-1 w-full rounded-lg dl-glass-btn p-2 text-white outline-none focus:ring-1 focus:ring-white/60" /></label>
-                            <WidgetDesignSelect label="Track" value={ms.platform ?? "views"} options={[{value:"views",label:"Profile views"},{value:"youtube",label:"YouTube"},{value:"tiktok",label:"TikTok"},{value:"instagram",label:"Instagram"},{value:"twitch",label:"Twitch"},{value:"github",label:"GitHub"},{value:"x",label:"X"},{value:"discord",label:"Discord"}]} onChange={(v) => patchMs({ platform:v as NonNullable<typeof ms.platform> })} />
-                            {(ms.platform ?? "views") !== "views" && <>
-                              <label className="block text-[11px] text-zinc-400">Handle or invite<input maxLength={120} value={ms.handle ?? ""} onChange={(e) => patchMs({ handle:e.target.value })} className="mt-1 w-full rounded-lg dl-glass-btn p-2 text-white outline-none focus:ring-1 focus:ring-white/60" /></label>
-                              <WidgetToggle label="Live count" checked={ms.autoSync !== false} onChange={(autoSync) => patchMs({ autoSync })} />
-                              <label className="block text-[11px] text-zinc-400">Fallback count<input type="number" min={0} max={100000000} value={ms.currentCount ?? 0} onChange={(e) => patchMs({ currentCount:Math.min(100000000,Math.max(0,Math.floor(Number(e.target.value) || 0))) })} className="mt-1 w-full rounded-lg dl-glass-btn p-2 text-white outline-none focus:ring-1 focus:ring-white/60" /></label>
-                            </>}
-                            <label className="block text-[11px] text-zinc-400">Target<input type="number" min={10} max={100000000} value={ms.goalViews} onChange={(e) => patchMs({ goalViews:Math.min(100000000,Math.max(10,Math.floor(Number(e.target.value) || 10))) })} className="mt-1 w-full rounded-lg dl-glass-btn p-2 text-white outline-none focus:ring-1 focus:ring-white/60" /></label>
-                            <div className="flex items-center justify-between text-[11px] text-zinc-400"><span>Progress color</span><StudioColorPicker value={ms.color} onChange={(color) => patchMs({ color })} compact title="Progress color" /></div>
-                            <WidgetDesignSelect
-                              value={ms.cardStyle ?? "default"}
-                              options={[
-                                { value: "default", label: "Default card" },
-                                { value: "minimal", label: "Minimal" },
-                                { value: "anchor", label: "Slim bar" },
-                              ]}
-                              onChange={(v) =>
-                                patchMs({
-                                  cardStyle: v as "default" | "minimal" | "anchor",
-                                })
-                              }
-                            />
-                            <div className="space-y-1.5">
-                              <span className="block text-[11px] text-zinc-400">Visible data</span>
-                              <div className="grid grid-cols-2 gap-1">
-                                <WidgetToggle
-                                  label="Label"
-                                  checked={ms.showLabel !== false}
-                                  onChange={(v) => patchMs({ showLabel: v })}
+                            <section className="dl-card" data-sidebar-group data-sidebar-category="info">
+                              <h3 className="dl-card-title">Goal</h3>
+                              <div className="space-y-2.5">
+                                <label className="dl-field">
+                                  <span className="dl-field-label">Goal label</span>
+                                  <input
+                                    maxLength={48}
+                                    value={ms.label}
+                                    onChange={(e) => patchMs({ label: e.target.value })}
+                                    className="dl-glass-btn w-full text-white outline-none"
+                                  />
+                                </label>
+                                <WidgetDesignSelect
+                                  label="Track"
+                                  value={ms.platform ?? "views"}
+                                  options={[
+                                    { value: "views", label: "Profile views" },
+                                    { value: "youtube", label: "YouTube" },
+                                    { value: "tiktok", label: "TikTok" },
+                                    { value: "instagram", label: "Instagram" },
+                                    { value: "twitch", label: "Twitch" },
+                                    { value: "github", label: "GitHub" },
+                                    { value: "x", label: "X" },
+                                    { value: "discord", label: "Discord" },
+                                  ]}
+                                  onChange={(v) => patchMs({ platform: v as NonNullable<typeof ms.platform> })}
                                 />
-                                <WidgetToggle
-                                  label="Counts"
-                                  checked={ms.showCounts !== false}
-                                  onChange={(v) => patchMs({ showCounts: v })}
+                                {(ms.platform ?? "views") !== "views" && (
+                                  <div className="dl-well">
+                                    <label className="dl-field">
+                                      <span className="dl-field-label">Handle or invite</span>
+                                      <input
+                                        maxLength={120}
+                                        value={ms.handle ?? ""}
+                                        onChange={(e) => patchMs({ handle: e.target.value })}
+                                        className="dl-glass-btn w-full text-white outline-none"
+                                      />
+                                    </label>
+                                    <WidgetToggle
+                                      label="Live count"
+                                      checked={ms.autoSync !== false}
+                                      onChange={(autoSync) => patchMs({ autoSync })}
+                                    />
+                                    <label className="dl-field">
+                                      <span className="dl-field-label">Fallback count</span>
+                                      <input
+                                        type="number"
+                                        min={0}
+                                        max={100000000}
+                                        value={ms.currentCount ?? 0}
+                                        onChange={(e) =>
+                                          patchMs({
+                                            currentCount: Math.min(
+                                              100000000,
+                                              Math.max(0, Math.floor(Number(e.target.value) || 0))
+                                            ),
+                                          })
+                                        }
+                                        className="dl-glass-btn w-full text-white outline-none"
+                                      />
+                                    </label>
+                                  </div>
+                                )}
+                                <label className="dl-field">
+                                  <span className="dl-field-label">Target</span>
+                                  <input
+                                    type="number"
+                                    min={10}
+                                    max={100000000}
+                                    value={ms.goalViews}
+                                    onChange={(e) =>
+                                      patchMs({
+                                        goalViews: Math.min(
+                                          100000000,
+                                          Math.max(10, Math.floor(Number(e.target.value) || 10))
+                                        ),
+                                      })
+                                    }
+                                    className="dl-glass-btn w-full text-white outline-none"
+                                  />
+                                </label>
+                                <div className="grid grid-cols-2 gap-1 pt-1">
+                                  <WidgetToggle
+                                    variant="checkbox"
+                                    label="Label"
+                                    checked={ms.showLabel !== false}
+                                    onChange={(v) => patchMs({ showLabel: v })}
+                                  />
+                                  <WidgetToggle
+                                    variant="checkbox"
+                                    label="Counts"
+                                    checked={ms.showCounts !== false}
+                                    onChange={(v) => patchMs({ showCounts: v })}
+                                  />
+                                  <WidgetToggle
+                                    variant="checkbox"
+                                    label="Progress bar"
+                                    checked={ms.showProgress !== false}
+                                    onChange={(v) => patchMs({ showProgress: v })}
+                                  />
+                                </div>
+                              </div>
+                            </section>
+
+                            <section className="dl-card" data-sidebar-group data-sidebar-category="appearance">
+                              <h3 className="dl-card-title">Goal style</h3>
+                              <div className="space-y-3">
+                                <ColorRow
+                                  label="Progress color"
+                                  value={ms.color}
+                                  onChange={(color) => patchMs({ color })}
                                 />
-                                <WidgetToggle
-                                  label="Progress bar"
-                                  checked={ms.showProgress !== false}
-                                  onChange={(v) => patchMs({ showProgress: v })}
+                                <WidgetDesignSelect
+                                  value={ms.cardStyle ?? "default"}
+                                  options={[
+                                    { value: "default", label: "Default card" },
+                                    { value: "minimal", label: "Minimal" },
+                                    { value: "anchor", label: "Slim bar" },
+                                  ]}
+                                  onChange={(v) =>
+                                    patchMs({ cardStyle: v as "default" | "minimal" | "anchor" })
+                                  }
                                 />
                               </div>
-                            </div>
+                            </section>
                           </>
                         );
                       })()}
+
                       {wId === "clock" && (() => {
                         const prof = config.profile;
                         const patchProfile = (updates: Partial<typeof prof>) =>
                           patch((p) => ({ ...p, profile: { ...p.profile, ...updates } }));
                         return (
                           <>
-                            {isOwner && <details className="space-y-2">
-                              <summary className="cursor-pointer text-[11px] font-medium text-zinc-200">Location and timezone</summary>
-                              <label className="block text-[11px] text-zinc-400">Location<input maxLength={60} value={prof.location} onChange={(e) => patchProfile({ location: e.target.value })} className="mt-1 w-full rounded-lg dl-glass-btn p-2 text-white outline-none focus:ring-1 focus:ring-white/60" /></label>
-                              <label className="block text-[11px] text-zinc-400">Timezone<input maxLength={60} value={prof.timezone} placeholder="Europe/Madrid" onChange={(e) => patchProfile({ timezone: e.target.value })} className="mt-1 w-full rounded-lg dl-glass-btn p-2 text-white outline-none focus:ring-1 focus:ring-white/60" /></label>
-                              <button type="button" className="dl-glass-btn w-full rounded-lg px-2 py-1.5 text-[11px] text-zinc-200" onClick={() => { const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone; if (timezone) patchProfile({ timezone }); }}>Use device timezone</button>
-                            </details>}
-                            <WidgetDesignSelect
-                              label="Clock layout"
-                              value={prof.clockAnalogMode ?? "left"}
-                              options={[
-                                { value: "left", label: "Analog left" },
-                                { value: "right", label: "Analog right" },
-                                { value: "only", label: "Analog only" },
-                                { value: "none", label: "Digital only" },
-                              ]}
-                              onChange={(v) =>
-                                patchProfile({
-                                  clockAnalogMode: v as "none" | "left" | "right" | "only",
-                                })
-                              }
-                            />
-                            <div className="space-y-1.5">
-                              <span className="block text-[11px] text-zinc-400">Time format</span>
-                              <div className="grid grid-cols-2 gap-1">
-                                {(["24h", "12h"] as const).map((f) => (
-                                  <button
-                                    key={f}
-                                    type="button"
-                                    onClick={() => patchProfile({ clockFormat: f })}
-                                    className={`py-1 rounded-lg text-[10px] font-medium cursor-pointer ${
-                                      prof.clockFormat === f
-                                        ? "dl-glass-btn dl-glass-btn-on text-white"
-                                        : "dl-glass-btn text-zinc-300 hover:text-white"
-                                    }`}
-                                  >
-                                    {f === "24h" ? "24-hour" : "12-hour"}
-                                  </button>
-                                ))}
+                            <section className="dl-card" data-sidebar-group data-sidebar-category="info">
+                              <h3 className="dl-card-title">Location &amp; time</h3>
+                              <div className="space-y-2.5">
+                                {isOwner && (
+                                  <>
+                                    <label className="dl-field">
+                                      <span className="dl-field-label">Location</span>
+                                      <input
+                                        maxLength={60}
+                                        value={prof.location}
+                                        onChange={(e) => patchProfile({ location: e.target.value })}
+                                        className="dl-glass-btn w-full text-white outline-none"
+                                      />
+                                    </label>
+                                    <WidgetDesignSelect
+                                      label="Quick timezone"
+                                      value={
+                                        STUDIO_TIMEZONE_PRESETS.some((tz) => tz.value === prof.timezone)
+                                          ? prof.timezone
+                                          : "__custom__"
+                                      }
+                                      onChange={(val) => {
+                                        if (val !== "__custom__") patchProfile({ timezone: val });
+                                      }}
+                                      options={[
+                                        ...STUDIO_TIMEZONE_PRESETS,
+                                        ...(!STUDIO_TIMEZONE_PRESETS.some((tz) => tz.value === prof.timezone)
+                                          ? [{ value: "__custom__", label: `Custom (${prof.timezone || "None"})` }]
+                                          : []),
+                                      ]}
+                                    />
+                                    <label className="dl-field">
+                                      <span className="dl-field-label">Exact IANA timezone</span>
+                                      <input
+                                        maxLength={60}
+                                        value={prof.timezone}
+                                        placeholder="Europe/Madrid"
+                                        onChange={(e) => patchProfile({ timezone: e.target.value })}
+                                        className="dl-glass-btn w-full font-mono text-white outline-none"
+                                      />
+                                    </label>
+                                    <button
+                                      type="button"
+                                      className="dl-action-btn"
+                                      onClick={() => {
+                                        try {
+                                          const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+                                          if (timezone) {
+                                            patchProfile({ timezone, showClock: true });
+                                            notify?.(`Timezone set to ${timezone}`);
+                                          }
+                                        } catch {
+                                          notify?.("Could not auto-detect timezone", "err");
+                                        }
+                                      }}
+                                    >
+                                      Auto-detect my timezone
+                                    </button>
+                                  </>
+                                )}
+                                <div className="dl-field">
+                                  <span className="dl-field-label">Time format</span>
+                                  <div className="dl-choice-grid" role="group" aria-label="Time format">
+                                    {(["24h", "12h"] as const).map((f) => (
+                                      <button
+                                        key={f}
+                                        type="button"
+                                        aria-pressed={(prof.clockFormat ?? "24h") === f}
+                                        onClick={() => patchProfile({ clockFormat: f })}
+                                        className="dl-choice"
+                                      >
+                                        {f === "24h" ? "24-hour" : "12-hour"}
+                                      </button>
+                                    ))}
+                                  </div>
+                                </div>
+                                <div className="grid grid-cols-2 gap-1 pt-1">
+                                  <WidgetToggle
+                                    variant="checkbox"
+                                    label="Time"
+                                    checked={prof.clockShowTime ?? true}
+                                    onChange={(v) => patchProfile({ clockShowTime: v })}
+                                  />
+                                  <WidgetToggle
+                                    variant="checkbox"
+                                    label="Seconds"
+                                    checked={Boolean(prof.clockShowSeconds)}
+                                    onChange={(v) => patchProfile({ clockShowSeconds: v })}
+                                  />
+                                  <WidgetToggle
+                                    variant="checkbox"
+                                    label="Date"
+                                    checked={Boolean(prof.clockShowDate)}
+                                    onChange={(v) => patchProfile({ clockShowDate: v })}
+                                  />
+                                  <WidgetToggle
+                                    variant="checkbox"
+                                    label="Country"
+                                    checked={prof.clockShowCountry ?? true}
+                                    onChange={(v) => patchProfile({ clockShowCountry: v })}
+                                  />
+                                  <WidgetToggle
+                                    variant="checkbox"
+                                    label="Flag"
+                                    checked={prof.clockShowFlag ?? true}
+                                    onChange={(v) => patchProfile({ clockShowFlag: v })}
+                                  />
+                                  <WidgetToggle
+                                    variant="checkbox"
+                                    label="State"
+                                    checked={Boolean(prof.clockShowState)}
+                                    onChange={(v) => patchProfile({ clockShowState: v })}
+                                  />
+                                </div>
                               </div>
-                            </div>
-                            <div className="space-y-1.5">
-                              <span className="block text-[11px] text-zinc-400">Visible data</span>
-                              <div className="grid grid-cols-2 gap-1">
-                                <WidgetToggle
-                                  label="Time"
-                                  checked={prof.clockShowTime ?? true}
-                                  onChange={(v) => patchProfile({ clockShowTime: v })}
-                                />
-                                <WidgetToggle
-                                  label="Seconds"
-                                  checked={Boolean(prof.clockShowSeconds)}
-                                  onChange={(v) => patchProfile({ clockShowSeconds: v })}
-                                />
-                                <WidgetToggle
-                                  label="Date"
-                                  checked={Boolean(prof.clockShowDate)}
-                                  onChange={(v) => patchProfile({ clockShowDate: v })}
-                                />
-                                <WidgetToggle
-                                  label="Country"
-                                  checked={prof.clockShowCountry ?? true}
-                                  onChange={(v) => patchProfile({ clockShowCountry: v })}
-                                />
-                                <WidgetToggle
-                                  label="Flag"
-                                  checked={prof.clockShowFlag ?? true}
-                                  onChange={(v) => patchProfile({ clockShowFlag: v })}
-                                />
-                                <WidgetToggle
-                                  label="State"
-                                  checked={Boolean(prof.clockShowState)}
-                                  onChange={(v) => patchProfile({ clockShowState: v })}
-                                />
-                              </div>
-                            </div>
+                            </section>
+
+                            <section className="dl-card" data-sidebar-group data-sidebar-category="appearance">
+                              <h3 className="dl-card-title">Clock style</h3>
+                              <WidgetDesignSelect
+                                label="Clock layout"
+                                value={prof.clockAnalogMode ?? "left"}
+                                options={[
+                                  { value: "left", label: "Analog left" },
+                                  { value: "right", label: "Analog right" },
+                                  { value: "only", label: "Analog only" },
+                                  { value: "none", label: "Digital only" },
+                                ]}
+                                onChange={(v) =>
+                                  patchProfile({
+                                    clockAnalogMode: v as "none" | "left" | "right" | "only",
+                                  })
+                                }
+                              />
+                            </section>
                           </>
                         );
                       })()}
-                      </details>
+
+                      {robloxCard && (
+                        <section className="dl-card" data-sidebar-group data-sidebar-category="appearance">
+                          <h3 className="dl-card-title">Roblox avatar</h3>
+                          <RobloxCardControls
+                            compact
+                            card={robloxCard}
+                            onChange={(updates) =>
+                              patch((p) => ({
+                                ...p,
+                                widgets: {
+                                  ...p.widgets,
+                                  platformCards: {
+                                    ...(p.widgets?.platformCards ?? {}),
+                                    roblox: { ...(p.widgets?.platformCards?.roblox ?? robloxCard), ...updates },
+                                  },
+                                },
+                              }))
+                            }
+                          />
+                        </section>
+                      )}
+
                       <WidgetContainerPanel
                         value={config.widgets?.styles?.[wId]}
                         appearance={appearance}
@@ -6331,1157 +7329,1612 @@ export function CustomCanvasStudio({
                           }))
                         }
                       />
-                      {robloxCard && (
-                        <div className="space-y-3 border-t border-white/[0.08] pt-3">
-                          <div className="text-xs font-medium text-zinc-200">Roblox avatar</div>
-                          <div>
-                            <RobloxCardControls
-                              compact
-                              card={robloxCard}
-                              onChange={(updates) =>
-                                patch((p) => ({
-                                  ...p,
-                                  widgets: {
-                                    ...p.widgets,
-                                    platformCards: {
-                                      ...(p.widgets?.platformCards ?? {}),
-                                      roblox: { ...(p.widgets?.platformCards?.roblox ?? robloxCard), ...updates },
+
+                      {!usingPresetInspector && (
+                        <section className="dl-card" data-sidebar-group data-sidebar-category="appearance">
+                          <h3 className="dl-card-title">Position &amp; width</h3>
+                          <div className="space-y-3">
+                            <div className="dl-choice-grid" role="group" aria-label="Widget position anchor">
+                              {WIDGET_ANCHORS.map((a) => (
+                                <button
+                                  key={a.id}
+                                  type="button"
+                                  aria-pressed={curAnchor === a.id}
+                                  onClick={() =>
+                                    updateCanvas((c) => ({
+                                      ...c,
+                                      widgetLayouts: {
+                                        ...(c.widgetLayouts ?? {}),
+                                        [wId]: {
+                                          anchor: a.id,
+                                          x: c.widgetLayouts?.[wId]?.x ?? cardCoords.x,
+                                          y:
+                                            c.widgetLayouts?.[wId]?.y ??
+                                            cardCoords.y + c.cardH + 12,
+                                          w: c.widgetLayouts?.[wId]?.w,
+                                        },
+                                      },
+                                    }))
+                                  }
+                                  className="dl-choice truncate"
+                                >
+                                  {a.label}
+                                </button>
+                              ))}
+                            </div>
+                            {canvas.widgetLayouts?.[wId]?.w !== undefined && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  updateCanvas((c) => ({
+                                    ...c,
+                                    widgetLayouts: {
+                                      ...(c.widgetLayouts ?? {}),
+                                      [wId]: {
+                                        ...(c.widgetLayouts?.[wId] ?? {
+                                          anchor: curAnchor,
+                                          x: cardCoords.x,
+                                          y: cardCoords.y + c.cardH + 12,
+                                        }),
+                                        w: undefined,
+                                      },
                                     },
-                                  },
-                                }))
-                              }
-                            />
+                                  }))
+                                }
+                                className="dl-action-btn"
+                              >
+                                Match card width
+                              </button>
+                            )}
                           </div>
-                        </div>
+                        </section>
                       )}
-                      <div hidden={usingPresetInspector} className="space-y-1.5">
-                        <span className="block text-[11px] text-zinc-400">Position anchor</span>
-                        <div className="grid grid-cols-2 gap-1">
-                          {WIDGET_ANCHORS.map((a) => (
-                            <button
-                              key={a.id}
-                              type="button"
-                              onClick={() =>
-                                !usingPresetInspector && updateCanvas((c) => ({
-                                  ...c,
-                                  widgetLayouts: {
-                                    ...(c.widgetLayouts ?? {}),
-                                    [wId]: {
-                                      anchor: a.id,
-                                      x: c.widgetLayouts?.[wId]?.x ?? cardCoords.x,
-                                      y:
-                                        c.widgetLayouts?.[wId]?.y ??
-                                        cardCoords.y + c.cardH + 12,
-                                      w: c.widgetLayouts?.[wId]?.w,
-                                    },
-                                  },
-                                }))
-                              }
-                              className={`px-2 py-1 rounded-lg text-[10px] font-medium truncate transition cursor-pointer ${
-                                curAnchor === a.id
-                                  ? "dl-glass-btn dl-glass-btn-on text-white"
-                                  : "dl-glass-btn text-zinc-300 hover:text-white"
-                              }`}
-                            >
-                              {a.label}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-
-                      {!usingPresetInspector && canvas.widgetLayouts?.[wId]?.w !== undefined && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            !usingPresetInspector && updateCanvas((c) => ({
-                              ...c,
-                              widgetLayouts: {
-                                ...(c.widgetLayouts ?? {}),
-                                [wId]: {
-                                  ...(c.widgetLayouts?.[wId] ?? {
-                                    anchor: curAnchor,
-                                    x: cardCoords.x,
-                                    y: cardCoords.y + c.cardH + 12,
-                                  }),
-                                  w: undefined,
-                                },
-                              },
-                            }))
-                          }
-                          className="dl-glass-btn w-full py-1.5 rounded-lg text-[11px] text-zinc-300 hover:text-white transition cursor-pointer"
-                        >
-                          Match card width
-                        </button>
-                      )}
-
                     </div>
                   );
                 })()}
 
                 {inspectorSelection === "share" && (
-                  <div className="space-y-2">
+                  <div className="space-y-3">
                     <ShareButtonControls
                       variant="inspector"
                       value={shareButtonValues}
                       onChange={handleShareButtonChange}
                       showPosition={usingPresetInspector}
-                    />
+                    >
+                      <WidgetToggle
+                        label="Copy @handle on click"
+                        checked={config.appearance.showCopyHandle ?? true}
+                        onChange={(v) =>
+                          patch((p) => ({
+                            ...p,
+                            appearance: { ...p.appearance, showCopyHandle: v },
+                          }))
+                        }
+                      />
+                    </ShareButtonControls>
                   </div>
                 )}
                 {/* ELEMENT INSPECTOR */}
-                {selectedItem && selectionBase !== "unknown" && inspectorSelection !== "share" && inspectorSelection !== "card" && inspectorSelection !== "music" && !inspectorSelection.startsWith("widget:") && (
-                  <div className="space-y-3">
-                    {inspectorSelection === "bio" && <label className="block text-[11px] text-zinc-400">Bio<textarea maxLength={360} value={config.profile.bio} onChange={(e) => patch((p) => ({ ...p, profile: { ...p.profile, bio: e.target.value } }))} className="mt-1 w-full min-h-20 rounded-lg dl-glass-btn p-2 text-white outline-none focus:ring-1 focus:ring-white/60" /></label>}
-                    {inspectorSelection === "name" && <label className="block text-[11px] text-zinc-400">Display Name<input maxLength={60} value={config.profile.displayName} onChange={(e) => patch((p) => ({ ...p, profile: { ...p.profile, displayName: e.target.value } }))} className="mt-1 w-full rounded-lg dl-glass-btn p-2 text-white outline-none focus:ring-1 focus:ring-white/60" /></label>}
-                    {(selectionBase === "name" || selectionBase === "bio") && (
-                      <DefaultFontControl target={selectionBase} appearance={appearance} patch={patch} />
-                    )}
-                    {selectionBase === "name" && (
-                      <WidgetToggle label="Animated browser tab title" checked={appearance.animatedTabTitle ?? false} onChange={(animatedTabTitle) => patch((p) => ({ ...p, appearance: { ...p.appearance, animatedTabTitle } }))} />
-                    )}
-                    {selectionBase === "meta" && isOwner && <details className="space-y-3">
-                      <summary className="cursor-pointer text-[11px] font-medium text-zinc-200">Location and clock</summary>
-                      <label className="block text-[11px] text-zinc-400">Location<input maxLength={60} value={config.profile.location} onChange={(e) => patch((p) => ({ ...p, profile: { ...p.profile, location:e.target.value } }))} className="mt-1 w-full rounded-lg dl-glass-btn p-2 text-white outline-none focus:ring-1 focus:ring-white/60" /></label>
-                      <label className="block text-[11px] text-zinc-400">Timezone<input maxLength={60} value={config.profile.timezone} onChange={(e) => patch((p) => ({ ...p, profile: { ...p.profile, timezone:e.target.value } }))} className="mt-1 w-full rounded-lg dl-glass-btn p-2 text-white outline-none focus:ring-1 focus:ring-white/60" /></label>
-                      <WidgetToggle label="Show clock" checked={config.profile.showClock} onChange={(v) => patch((p) => ({ ...p, profile: { ...p.profile, showClock:v } }))} />
-                      <WidgetToggle label="Show seconds" checked={config.profile.clockShowSeconds} onChange={(v) => patch((p) => ({ ...p, profile: { ...p.profile, clockShowSeconds:v } }))} />
-                      <WidgetToggle label="Show date" checked={config.profile.clockShowDate} onChange={(v) => patch((p) => ({ ...p, profile: { ...p.profile, clockShowDate:v } }))} />
-                      <WidgetDesignSelect label="Chip style" value={config.profile.metaChipStyle} options={[{value:"glass",label:"Glass"},{value:"pill",label:"Pill"},{value:"minimal",label:"Minimal"}]} onChange={(v) => patch((p) => ({ ...p, profile: { ...p.profile, metaChipStyle:v as ProfileConfig["profile"]["metaChipStyle"] } }))} />
-                    </details>}
-                    {/* Avatar-specific controls */}
-                    {inspectorSelection === "avatar" && (
-                      <>
-                        <FileUploadSlot apiBase={apiBase} compact label="Profile avatar" category="avatar" accept="image/*" value={config.profile.avatarUrl} onChange={(url) => patch((p) => ({ ...p, profile: { ...p.profile, avatarUrl: url } }))} onUploaded={onUploaded} />
-                        {discordVerified && config.discord.enabled && (
-                          <details className="space-y-2">
-                            <summary className="cursor-pointer text-[11px] font-medium text-zinc-200">Discord avatar and status</summary>
-                            <WidgetToggle label="Use Discord avatar" checked={config.discord.useDiscordAvatar} onChange={(v) => patch((p) => ({ ...p, discord: { ...p.discord, useDiscordAvatar: v } }))} />
-                            {config.discord.useDiscordAvatar && <WidgetToggle label="Avatar decoration" checked={config.discord.showAvatarDecoration} onChange={(v) => patch((p) => ({ ...p, discord: { ...p.discord, showAvatarDecoration: v } }))} />}
-                            <WidgetToggle label="Show live status" checked={config.discord.syncStatusDot} onChange={(v) => patch((p) => ({ ...p, discord: { ...p.discord, syncStatusDot: v } }))} />
-                          </details>
-                        )}
-                        <div className="space-y-1.5">
-                          <span className="block text-[11px] text-zinc-400">Shape</span>
-                          <div className="grid grid-cols-3 gap-1">
-                            {(["circle", "rounded", "square"] as const).map((sh) => (
-                              <button
-                                key={sh}
-                                type="button"
-                                onClick={() =>
-                                  patch((p) => ({
-                                    ...p,
-                                    appearance: { ...p.appearance, avatarShape: sh },
-                                  }))
-                                }
-                                className={`py-1 rounded-lg text-[10px] font-medium capitalize cursor-pointer ${
-                                  appearance.avatarShape === sh
-                                    ? "dl-glass-btn dl-glass-btn-on text-white"
-                                    : "dl-glass-btn text-zinc-300 hover:text-white"
-                                }`}
-                              >
-                                {sh}
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-
-                        <MiniSlider
-                          label="Size"
-                          value={clamp(selectedItem.w ?? 88, 40, 220)}
-                          min={40}
-                          max={220}
-                          step={2}
-                          display={`${Math.round(selectedItem.w ?? 88)}px`}
-                          onChange={(v) =>
-                            updateInspectorItem("avatar", (cur) => ({ ...cur, w: v, h: v }))
-                          }
-                        />
-
-                        <div className="space-y-1.5">
-                          <span className="block text-[11px] text-zinc-400">Avatar ring</span>
-                          <div className="grid grid-cols-3 gap-1">
-                            {(
-                              [
-                                { id: "none", label: "None" },
-                                { id: "solid", label: "Solid" },
-                                { id: "pulse", label: "Pulse" },
-                                { id: "spin-gradient", label: "Spin" },
-                                { id: "spin-aura", label: "Aura" },
-                              ] as const
-                            ).map((rm) => (
-                              <button
-                                key={rm.id}
-                                type="button"
-                                onClick={() =>
-                                  patch((p) => ({
-                                    ...p,
-                                    appearance: { ...p.appearance, avatarRing: rm.id },
-                                  }))
-                                }
-                                className={`py-1 rounded-lg text-[10px] font-medium cursor-pointer ${
-                                  appearance.avatarRing === rm.id
-                                    ? "dl-glass-btn dl-glass-btn-on text-white"
-                                    : "dl-glass-btn text-zinc-300 hover:text-white"
-                                }`}
-                              >
-                                {rm.label}
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-
-                        {appearance.avatarRing !== "none" && (
-                          <>
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="text-[11px] text-zinc-400">Ring color</span>
-                              <div className="flex items-center gap-1.5">
-                                <StudioColorPicker
-                                  value={appearance.avatarRingColor || appearance.accentColor}
-                                  onChange={(hex) =>
-                                    patch((p) => ({
-                                      ...p,
-                                      appearance: { ...p.appearance, avatarRingColor: hex },
-                                    }))
-                                  }
-                                  compact
-                                  className="!w-6 !h-6 !rounded-md"
-                                  title="Ring color A"
-                                />
-                                {(appearance.avatarRing === "spin-gradient" ||
-                                  appearance.avatarRing === "spin-aura") && (
-                                  <StudioColorPicker
-                                    value={appearance.avatarRingColorB || appearance.secondaryAccent}
-                                    onChange={(hex) =>
-                                      patch((p) => ({
-                                        ...p,
-                                        appearance: { ...p.appearance, avatarRingColorB: hex },
-                                      }))
-                                    }
-                                    compact
-                                    className="!w-6 !h-6 !rounded-md"
-                                    title="Ring color B"
-                                  />
-                                )}
-                              </div>
-                            </div>
-                            <MiniSlider
-                              label="Ring thickness"
-                              value={appearance.avatarRingThickness ?? 2}
-                              min={0}
-                              max={8}
-                              display={`${appearance.avatarRingThickness ?? 2}px`}
-                              onChange={(v) =>
-                                patch((p) => ({
-                                  ...p,
-                                  appearance: { ...p.appearance, avatarRingThickness: v },
-                                }))
-                              }
-                            />
-                          </>
-                        )}
-                      </>
-                    )}
-
-                    {/* Badges-specific controls: Monochrome vs Original + Icon Shimmer */}
-                    {selectionBase === "badges" && (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => openInspectorPicker(inspectorSelection || "", "badges")}
-                          className={`dl-glass-btn w-full flex items-center justify-center gap-1.5 py-1.5 rounded-lg text-[11px] cursor-pointer ${
-                            pickerTarget?.id === inspectorSelection && pickerTarget.kind === "badges"
-                              ? "dl-glass-btn-on text-white"
-                              : "text-zinc-200 hover:text-white"
-                          }`}
-                        >
-                          <Layers className="w-3 h-3" />
-                          <span>Choose badges</span>
-                        </button>
-                        <div className="space-y-1.5">
-                          <span className="block text-[11px] text-zinc-400">Badge layout</span>
-                          <div className="grid grid-cols-2 gap-1">
-                            {(
-                              [
-                                { id: "mono", label: "Monochrome" },
-                                { id: "original", label: "Original" },
-                              ] as const
-                            ).map((mode) => {
-                              const active =
-                                (selectedItem.style?.textColor === "original" ? "original" : "mono") ===
-                                mode.id;
-                              return (
-                                <button
-                                  key={mode.id}
-                                  type="button"
-                                  onClick={() =>
-                                    setSelStyle({
-                                      textColor: mode.id === "original" ? "original" : undefined,
-                                    })
-                                  }
-                                  className={`py-1 rounded-lg text-[10px] font-medium cursor-pointer ${
-                                    active
-                                      ? "dl-glass-btn dl-glass-btn-on text-white"
-                                      : "dl-glass-btn text-zinc-300 hover:text-white"
-                                  }`}
-                                >
-                                  {mode.label}
-                                </button>
-                              );
-                            })}
-                          </div>
-                        </div>
-                        <div className="space-y-1.5">
-                          <span className="block text-[11px] text-zinc-400">Badge overflow</span>
-                          <div className="grid grid-cols-2 gap-1">
-                            {(
-                              [
-                                { id: "wrap", label: "Wrap" },
-                                { id: "marquee", label: "Marquee" },
-                              ] as const
-                            ).map((ov) => (
-                              <button
-                                key={ov.id}
-                                type="button"
-                                onClick={() => setSelStyle({ badgeOverflow: ov.id })}
-                                className={`py-1 rounded-lg text-[10px] font-medium cursor-pointer ${
-                                  selBadgeOverflow === ov.id
-                                    ? "dl-glass-btn dl-glass-btn-on text-white"
-                                    : "dl-glass-btn text-zinc-300 hover:text-white"
-                                }`}
-                              >
-                                {ov.label}
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-
-                        <MiniSlider
-                          label="Badges visible at once"
-                          value={selBadgeVisibleCount}
-                          min={0}
-                          max={12}
-                          display={selBadgeVisibleCount === 0 ? "All" : String(selBadgeVisibleCount)}
-                          onChange={(v) => setSelStyle({ badgeVisibleCount: v })}
-                        />
-
-                        <MiniSlider
-                          label="Badges per row"
-                          value={clamp(selBadgeColumns, 0, 6)}
-                          min={0}
-                          max={6}
-                          display={selBadgeColumns === 0 ? "Auto" : `${selBadgeColumns} col`}
-                          onChange={(v) => setSelStyle({ columns: v })}
-                        />
-
-                        <div className="flex items-center justify-between text-[11px]">
-                          <span className="text-zinc-400">Icon shimmer</span>
-                          <button
-                            type="button"
-                            onClick={() => setSelStyle({ badgeShimmer: !selBadgeShimmer })}
-                            className={`px-2.5 py-1 rounded-lg text-[10px] font-medium cursor-pointer ${
-                              selBadgeShimmer
-                                ? "dl-glass-btn dl-glass-btn-on text-white"
-                                : "dl-glass-btn text-zinc-300 hover:text-white"
-                            }`}
-                          >
-                            {selBadgeShimmer ? "On" : "Off"}
-                          </button>
-                        </div>
-                      </>
-                    )}
-
-                    {/* Text color (for name, bio, views — links use Icon color mode below) */}
-                    {selectionBase !== "avatar" &&
-                      selectionBase !== "badges" &&
-                      selectionBase !== "links" &&
-                      selectionBase !== "link" && (
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-[11px] text-zinc-400">Text color</span>
-                        <div className="flex items-center gap-1.5">
-                          {selectedItem.style?.textColor && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                updateInspectorItem(inspectorSelection, (cur) => ({
-                                  ...cur,
-                                  style: { ...(cur.style ?? {}), textColor: undefined },
-                                }))
-                              }
-                              className="text-[10px] text-zinc-500 hover:text-white cursor-pointer"
-                            >
-                              Reset
-                            </button>
-                          )}
-                          <StudioColorPicker
-                            value={selectedItem.style?.textColor || appearance.textColor}
-                            onChange={(hex) =>
-                              updateInspectorItem(inspectorSelection, (cur) => ({
-                                ...cur,
-                                style: { ...(cur.style ?? {}), textColor: hex },
-                              }))
-                            }
-                            compact
-                            className="!w-6 !h-6 !rounded-md"
-                            title="Element color"
-                          />
-                        </div>
-                      </div>
-                    )}
-
-                    {/* Font picker & size/effect for Name & Bio */}
-                    {(selectionBase === "name" || selectionBase === "bio") && (
-                      <div className="space-y-2.5">
-                        <div className="space-y-1.5">
-                          <span className="block text-[11px] text-zinc-400">Font</span>
-                          <StudioSelect
-                            value={
-                              selectedItem.style?.fontFamily ||
-                              (selectionBase === "name"
-                                ? appearance.nameFontFamily || appearance.fontFamily
-                                : appearance.fontFamily)
-                            }
-                            onChange={(nextFont) =>
-                              updateInspectorItem(inspectorSelection, (cur) => ({
-                                ...cur,
-                                style: { ...(cur.style ?? {}), fontFamily: nextFont },
-                              }))
-                            }
-                            className="!py-2 !px-3 !text-xs"
-                            options={PROFILE_FONTS.map((f) => ({
-                              value: f.id,
-                              label: `${f.label} (${f.category})`,
-                              fontFamily: f.css,
-                            }))}
-                          />
-                        </div>
-
-                        {selectionBase === "bio" && (
-                          <>
-                            <MiniSlider
-                              label="Font size"
-                              value={selBioFontSize}
-                              min={11}
-                              max={24}
-                              step={0.5}
-                              display={`${selBioFontSize}px`}
-                              onChange={(v) => setSelStyle({ bioFontSize: v })}
-                            />
-                            <div className="space-y-1.5">
-                              <span className="block text-[11px] text-zinc-400">Text align</span>
-                              <div className="grid grid-cols-4 gap-1">
-                                {(
-                                  [
-                                    { id: "auto", label: "Auto" },
-                                    { id: "left", label: "Left" },
-                                    { id: "center", label: "Center" },
-                                    { id: "right", label: "Right" },
-                                  ] as const
-                                ).map((al) => (
-                                  <button
-                                    key={al.id}
-                                    type="button"
-                                    onClick={() => setSelStyle({ bioAlign: al.id })}
-                                    className={`py-1 rounded-lg text-[10px] font-medium cursor-pointer ${
-                                      selBioAlign === al.id
-                                        ? "dl-glass-btn dl-glass-btn-on text-white"
-                                        : "dl-glass-btn text-zinc-300 hover:text-white"
-                                    }`}
-                                  >
-                                    {al.label}
-                                  </button>
-                                ))}
-                              </div>
-                            </div>
-                            <div className="space-y-1.5">
-                              <span className="block text-[11px] text-zinc-400">Text columns</span>
-                              <div className="grid grid-cols-4 gap-1">
-                                {(
-                                  [
-                                    { id: 0, label: "Auto" },
-                                    { id: 1, label: "1" },
-                                    { id: 2, label: "2" },
-                                    { id: 3, label: "3" },
-                                  ] as const
-                                ).map((col) => (
-                                  <button
-                                    key={col.id}
-                                    type="button"
-                                    onClick={() => setSelStyle({ columns: col.id })}
-                                    className={`py-1 rounded-lg text-[10px] font-medium cursor-pointer ${
-                                      selBioColumns === col.id
-                                        ? "dl-glass-btn dl-glass-btn-on text-white"
-                                        : "dl-glass-btn text-zinc-300 hover:text-white"
-                                    }`}
-                                  >
-                                    {col.label}
-                                  </button>
-                                ))}
-                              </div>
-                            </div>
-                            <div className="space-y-1.5">
-                              <span className="block text-[11px] text-zinc-400">Bio animation</span>
-                              <div className="grid grid-cols-2 gap-1">
-                                {(
-                                  [
-                                    { id: "static", label: "Static", premium: false },
-                                    { id: "fade", label: "Fade", premium: false },
-                                    { id: "typewriter", label: "Type", premium: true },
-                                    { id: "slide", label: "Slide", premium: true },
-                                  ] as const
-                                )
-                                  .filter((ba) => !ba.premium || hasPremium)
-                                  .map((ba) => (
-                                    <button
-                                      key={ba.id}
-                                      type="button"
-                                      onClick={() => setSelStyle({ bioAnimation: ba.id })}
-                                      className={`py-1 rounded-lg text-[10px] font-medium cursor-pointer ${
-                                        selBioAnimation === ba.id
-                                          ? "dl-glass-btn dl-glass-btn-on text-white"
-                                          : "dl-glass-btn text-zinc-300 hover:text-white"
-                                      }`}
-                                    >
-                                      {ba.label}
-                                    </button>
-                                  ))}
-                              </div>
-                            </div>
-                            {selBioAnimation !== "static" && (
-                              <MiniSlider
-                                label="Bio rotation pause"
-                                value={selBioSpeedMs}
-                                min={1200}
-                                max={8000}
-                                step={200}
-                                display={`${(selBioSpeedMs / 1000).toFixed(1)}s`}
-                                onChange={(v) => setSelStyle({ bioSpeedMs: v })}
-                              />
-                            )}
-                          </>
-                        )}
-
-                        {selectionBase === "name" && (
-                          <>
-                            <MiniSlider
-                              label="Font size"
-                              value={selNameFontSize}
-                              min={16}
-                              max={56}
-                              display={`${selNameFontSize}px`}
-                              onChange={(v) => setSelStyle({ nameFontSize: v })}
-                            />
-                            <div className="space-y-1.5">
-                              <span className="block text-[11px] text-zinc-400">Name effect</span>
-                              <div className="grid grid-cols-2 gap-1">
-                                {(["none", "glow", "shimmer", "typewriter"] as const).map((ef) => (
-                                  <button
-                                    key={ef}
-                                    type="button"
-                                    onClick={() =>
-                                      setSelStyle({
-                                        usernameEffect: ef,
-                                        ...(ef === "glow" ? { glow: true } : {}),
-                                      })
-                                    }
-                                    className={`py-1 rounded-lg text-[10px] font-medium capitalize cursor-pointer ${
-                                      selNameEffect === ef
-                                        ? "dl-glass-btn dl-glass-btn-on text-white"
-                                        : "dl-glass-btn text-zinc-300 hover:text-white"
-                                    }`}
-                                  >
-                                    {ef}
-                                  </button>
-                                ))}
-                              </div>
-                            </div>
-
-                            {(() => {
-                              const verifiedBadge = config.badges.find(
-                                (b) => b.id === "official-verified"
-                              );
-                              if (!verifiedBadge) return null;
-                              return (
-                                <>
-                                  <div className="flex items-center justify-between text-[11px]">
-                                    <span className="text-zinc-400">Verified badge</span>
-                                    <button
-                                      type="button"
-                                      role="switch"
-                                      aria-label="Verified badge"
-                                      aria-checked={verifiedBadge.visible}
-                                      onClick={() =>
-                                        patch((p) => ({
-                                          ...p,
-                                          badges: p.badges.map((b) =>
-                                            b.id === "official-verified"
-                                              ? { ...b, visible: !b.visible }
-                                              : b
-                                          ),
-                                        }))
-                                      }
-                                      className="dl-glass-btn px-2.5 py-1 rounded-lg text-zinc-200 hover:text-white cursor-pointer"
-                                    >
-                                      {verifiedBadge.visible ? "On" : "Off"}
-                                    </button>
-                                  </div>
-                                  {verifiedBadge.visible && (
-                                    <div className="space-y-1.5">
-                                      <span className="block text-[11px] text-zinc-400">Verified position</span>
-                                      <div className="grid grid-cols-3 gap-1">
-                                        {(
-                                          [
-                                            { id: "badges", label: "Badges" },
-                                            { id: "left", label: "Left" },
-                                            { id: "right", label: "Right" },
-                                          ] as const
-                                        ).map((vp) => (
-                                          <button
-                                            key={vp.id}
-                                            type="button"
-                                            onClick={() =>
-                                              patch((p) => ({
-                                                ...p,
-                                                appearance: { ...p.appearance, verifiedPosition: vp.id },
-                                              }))
-                                            }
-                                            className={`py-1 rounded-lg text-[10px] font-medium cursor-pointer ${
-                                              verifiedPos === vp.id
-                                                ? "dl-glass-btn dl-glass-btn-on text-white"
-                                                : "dl-glass-btn text-zinc-300 hover:text-white"
-                                            }`}
-                                          >
-                                            {vp.label}
-                                          </button>
-                                        ))}
-                                      </div>
-                                    </div>
-                                  )}
-                                </>
-                              );
-                            })()}
-                          </>
-                        )}
-                      </div>
-                    )}
-
-                    {selectionBase === "views" && (
-                      <ViewCounterControls
-                        variant="inspector"
-                        value={viewCounterValues}
-                        onChange={handleViewCounterChange}
-                        showPosition={usingPresetInspector}
-                        isOwner={isOwner}
-                        ownerSummary={ownerTrackingSummary}
+                {selectedItem && selectionBase !== "unknown" && inspectorSelection !== "share" && inspectorSelection !== "card" && inspectorSelection !== "music" && !inspectorSelection.startsWith("widget:") && (() => {
+                  const glowActive =
+                    selectedItem.style?.glow ?? (selectionBase === "name" && selNameEffect === "glow");
+                  const fallbackGlowColor =
+                    selectionBase === "avatar"
+                      ? appearance.avatarRingColor || appearance.accentColor
+                      : selectionBase === "name" ||
+                          selectionBase === "badges" ||
+                          (usingPresetInspector && ["bio", "views", "meta"].includes(selectionBase))
+                        ? appearance.accentColor
+                        : selectionBase === "links" || selectionBase === "link"
+                          ? selectedItem.style?.textColor ||
+                            appearance.socialIconColor ||
+                            appearance.accentColor
+                          : selectedItem.style?.textColor && selectedItem.style.textColor !== "original"
+                            ? selectedItem.style.textColor
+                            : appearance.textColor;
+                  const toggleElementGlow = (nextGlow: boolean) => {
+                    updateInspectorItem(inspectorSelection, (cur) => ({
+                      ...cur,
+                      style: {
+                        ...(cur.style ?? {}),
+                        glow: nextGlow,
+                        ...(selectionBase === "name" && !nextGlow && selNameEffect === "glow"
+                          ? { usernameEffect: "none" as const }
+                          : {}),
+                      },
+                    }));
+                  };
+                  const setElementGlowColor = (hex: string) => {
+                    updateInspectorItem(inspectorSelection, (cur) => ({
+                      ...cur,
+                      style: { ...(cur.style ?? {}), glowColor: hex },
+                    }));
+                  };
+                  const renderGlowControls = () => (
+                    <div className="space-y-2.5">
+                      <WidgetToggle
+                        label="Glow"
+                        checked={glowActive}
+                        onChange={toggleElementGlow}
                       />
-                    )}
-
-                    {/* Universal Glow toggle + color (badges use Icon shimmer, name uses Name effect) */}
-                    {(() => {
-                      if ((selectionBase === "links" || selectionBase === "link") && selSocialStyle !== "minimal" && selSocialFinish === "themed") {
-                        return (
-                          <WidgetToggle
-                            label="Inherit card glow"
-                            checked={selectedItem.style?.glow !== false}
-                            onChange={(glow) => setSelStyle({ glow })}
-                          />
-                        );
-                      }
-                      const glowActive = selectedItem.style?.glow ?? (selectionBase === "name" && selNameEffect === "glow");
-                      const fallbackGlowColor =
-                        selectionBase === "avatar"
-                          ? appearance.avatarRingColor || appearance.accentColor
-                          : selectionBase === "name" || selectionBase === "badges" ||
-                              (usingPresetInspector && ["bio", "views", "meta"].includes(selectionBase))
-                            ? appearance.accentColor
-                          : selectionBase === "links" || selectionBase === "link"
-                            ? selectedItem.style?.textColor ||
-                              appearance.socialIconColor ||
-                              appearance.accentColor
-                            : selectedItem.style?.textColor && selectedItem.style.textColor !== "original" ? selectedItem.style.textColor : appearance.textColor;
-                      return (
-                        <div className="space-y-2">
-                          <div className="flex items-center justify-between text-[11px]">
-                            <span className="text-zinc-400">Glow</span>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                updateInspectorItem(inspectorSelection, (cur) => ({
-                                  ...cur,
-                                  style: {
-                                    ...(cur.style ?? {}),
-                                    glow: !(cur.style?.glow ?? (selectionBase === "name" && selNameEffect === "glow")),
-                                  },
-                                }))
-                              }
-                              className={`px-2.5 py-1 rounded-lg text-[10px] font-medium cursor-pointer ${
-                                glowActive
-                                  ? "dl-glass-btn dl-glass-btn-on text-white"
-                                  : "dl-glass-btn text-zinc-300 hover:text-white"
-                              }`}
-                            >
-                              {glowActive ? "On" : "Off"}
-                            </button>
-                          </div>
-                          {glowActive && (
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="text-[11px] text-zinc-400">Glow color</span>
-                              <StudioColorPicker
-                                value={selectedItem.style?.glowColor || fallbackGlowColor}
-                                onChange={(hex) =>
+                      {glowActive && (
+                        <ColorRow
+                          label="Glow color"
+                          value={selectedItem.style?.glowColor || fallbackGlowColor}
+                          onChange={setElementGlowColor}
+                          onReset={
+                            selectedItem.style?.glowColor
+                              ? () =>
                                   updateInspectorItem(inspectorSelection, (cur) => ({
                                     ...cur,
-                                    style: { ...(cur.style ?? {}), glowColor: hex },
+                                    style: { ...(cur.style ?? {}), glowColor: undefined },
                                   }))
-                                }
-                                compact
-                                className="!w-6 !h-6 !rounded-md"
-                                title="Glow color"
-                              />
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })()}
-
-                    {selectionBase !== "avatar" && (
-                      <details className="space-y-3 border-t border-white/[0.08] pt-2">
-                        <summary className="cursor-pointer text-[11px] font-medium text-zinc-200">Box appearance</summary>
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-[11px] text-zinc-400">Box background</span>
-                          <StudioColorPicker
-                            value={selectedItem.style?.bgColor || "#0b0b0f"}
-                            onChange={(hex) =>
+                              : undefined
+                          }
+                        />
+                      )}
+                    </div>
+                  );
+                  const renderTextColorRow = () => (
+                    <ColorRow
+                      label="Text color"
+                      value={selectedItem.style?.textColor || appearance.textColor}
+                      onChange={(hex) =>
+                        updateInspectorItem(inspectorSelection, (cur) => ({
+                          ...cur,
+                          style: { ...(cur.style ?? {}), textColor: hex },
+                        }))
+                      }
+                      onReset={
+                        selectedItem.style?.textColor
+                          ? () =>
                               updateInspectorItem(inspectorSelection, (cur) => ({
                                 ...cur,
-                                style: {
-                                  ...(cur.style ?? {}),
-                                  bgColor: hex,
-                                  bgOpacity: cur.style?.bgOpacity ?? 0.45,
-                                },
+                                style: { ...(cur.style ?? {}), textColor: undefined },
+                              }))
+                          : undefined
+                      }
+                    />
+                  );
+                  const renderFontField = (target: "name" | "bio") => (
+                    <div className="dl-field">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="dl-field-label">Font</span>
+                        {selectedItem.style?.fontFamily && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateInspectorItem(inspectorSelection, (cur) => ({
+                                ...cur,
+                                style: { ...(cur.style ?? {}), fontFamily: undefined },
                               }))
                             }
-                            compact
-                            className="!w-6 !h-6 !rounded-md"
-                            title="Backdrop color"
-                          />
-                        </div>
-
-                        <MiniSlider
-                          label="Background opacity"
-                          value={Math.round((selectedItem.style?.bgOpacity ?? 0) * 100)}
-                          min={0}
-                          max={100}
-                          display={`${Math.round((selectedItem.style?.bgOpacity ?? 0) * 100)}%`}
-                          onChange={(v) =>
-                            updateInspectorItem(inspectorSelection, (cur) => ({
-                              ...cur,
-                              style: { ...(cur.style ?? {}), bgOpacity: v / 100 },
-                            }))
-                          }
-                        />
-
-                        <MiniSlider
-                          label="Border opacity"
-                          value={Math.round((selectedItem.style?.borderOpacity ?? 0) * 100)}
-                          min={0}
-                          max={100}
-                          display={`${Math.round((selectedItem.style?.borderOpacity ?? 0) * 100)}%`}
-                          onChange={(v) =>
-                            updateInspectorItem(inspectorSelection, (cur) => ({
-                              ...cur,
-                              style: { ...(cur.style ?? {}), borderOpacity: v / 100 },
-                            }))
-                          }
-                        />
-
-                        <MiniSlider
-                          label="Corner radius"
-                          value={selectedItem.style?.radius ?? 12}
-                          min={0}
-                          max={40}
-                          display={`${selectedItem.style?.radius ?? 12}px`}
-                          onChange={(v) =>
-                            updateInspectorItem(inspectorSelection, (cur) => ({
-                              ...cur,
-                              style: { ...(cur.style ?? {}), radius: v },
-                            }))
-                          }
-                        />
-                      </details>
-                    )}
-
-                    {(selectionBase === "links" || selectionBase === "link") && (
-                      <div className="space-y-3 pt-1">
-                        {usingPresetInspector && visibleSocials.length > 1 && (
-                          <button
-                            type="button"
-                            className="dl-glass-btn flex w-full items-center justify-center gap-2 rounded-lg py-2 text-xs text-white"
-                            onClick={togglePresetLinkGrouping}
+                            className="text-[10.5px] text-zinc-500 hover:text-white cursor-pointer"
                           >
-                            {config.customCanvas?.presetLinksSeparated?.[appearance.layout] ? <><Group className="h-3.5 w-3.5" /> Group links</> : <><Ungroup className="h-3.5 w-3.5" /> Separate links</>}
+                            Reset
                           </button>
                         )}
-                        {selectionBase === "links" && (
-                          <button
-                            type="button"
-                            onClick={() => openInspectorPicker(inspectorSelection || "", "links")}
-                            className={`dl-glass-btn w-full flex items-center justify-center gap-1.5 py-1.5 rounded-lg text-[11px] cursor-pointer ${
-                              pickerTarget?.id === inspectorSelection && pickerTarget.kind === "links"
-                                ? "dl-glass-btn-on text-white"
-                                : "text-zinc-200 hover:text-white"
-                            }`}
-                          >
-                            <Layers className="w-3 h-3" />
-                            <span>Choose links</span>
-                          </button>
-                        )}
-                        <div className="space-y-1.5">
-                          <span className="block text-[11px] text-zinc-400">Link style</span>
-                          <div className="grid grid-cols-3 gap-1">
-                            {(
-                              [
-                                { id: "glass-icon", label: "Icons" },
-                                { id: "glass-pill", label: "Pills" },
-                                { id: "minimal", label: "Minimal" },
-                              ] as const
-                            ).map((st) => (
-                              <button
-                                key={st.id}
-                                type="button"
-                                onClick={() => setSelStyle({ socialStyle: st.id })}
-                                className={`py-1 rounded-lg text-[10px] font-medium cursor-pointer ${
-                                  selSocialStyle === st.id
-                                    ? "dl-glass-btn dl-glass-btn-on text-white"
-                                    : "dl-glass-btn text-zinc-300 hover:text-white"
-                                }`}
-                              >
-                                {st.label}
-                              </button>
-                            ))}
-                          </div>
-                        </div>
+                      </div>
+                      <StudioSelect
+                        value={
+                          selectedItem.style?.fontFamily ||
+                          (target === "name"
+                            ? appearance.nameFontFamily || appearance.fontFamily
+                            : appearance.fontFamily)
+                        }
+                        onChange={(nextFont) =>
+                          updateInspectorItem(inspectorSelection, (cur) => ({
+                            ...cur,
+                            style: { ...(cur.style ?? {}), fontFamily: nextFont },
+                          }))
+                        }
+                        className="!py-2 !px-3 !text-xs"
+                        options={PROFILE_FONTS.map((f) => ({
+                          value: f.id,
+                          label: `${f.label} (${f.category})`,
+                          fontFamily: f.css,
+                        }))}
+                      />
+                    </div>
+                  );
 
-                        {selSocialStyle !== "minimal" && (
-                          <div className="space-y-1.5">
-                            <span className="block text-[11px] text-zinc-400">Button color</span>
-                            <div className="grid grid-cols-3 gap-1">
-                              {(
-                                [
-                                  { id: "glass", label: "Glass" },
-                                  { id: "shimmer", label: "Shimmer" },
-                                  { id: "themed", label: "Themed" },
-                                ] as const
-                              ).map((fin) => (
-                                <button
-                                  key={fin.id}
-                                  type="button"
-                                  onClick={() => setSelStyle({ socialButtonFinish: fin.id })}
-                                  className={`py-1 rounded-lg text-[10px] font-medium cursor-pointer ${
-                                    selSocialFinish === fin.id
-                                      ? "dl-glass-btn dl-glass-btn-on text-white"
-                                      : "dl-glass-btn text-zinc-300 hover:text-white"
-                                  }`}
-                                >
-                                  {fin.label}
-                                </button>
-                              ))}
-                            </div>
-                          </div>
-                        )}
+                  const nudgeMin = usingPresetInspector ? -400 : -20;
+                  const nudgeMax = usingPresetInspector ? 400 : canvas.cardH - 20;
 
-                        {(() => {
-                          const currentTheme = selSocialIconTheme;
-                          const activeIconColor =
-                            selectedItem.style?.textColor ||
-                            (currentTheme === "theme" ? appearance.accentColor : appearance.socialIconColor) ||
-                            appearance.iconColor ||
-                            appearance.textColor;
-                          const activeTextColor = resolveSocialTextColor(
-                            currentTheme,
-                            selectedItem.style?.socialTextColor ?? appearance.socialTextColor,
-                            appearance.textColor || "#F4F4F8"
-                          );
-
-                          return (
-                            <div className="space-y-2">
-                              <span className="block text-[11px] text-zinc-400">Icon color mode</span>
-                              <div className="grid grid-cols-3 gap-1">
-                                {(
-                                  [
-                                    { id: "platform", label: "Platform" },
-                                    { id: "theme", label: "Theme" },
-                                    { id: "custom", label: "Custom" },
-                                  ] as const
-                                ).map((tm) => (
-                                  <button
-                                    key={tm.id}
-                                    type="button"
-                                    onClick={() =>
-                                      setSelStyle({
-                                        socialIconTheme: tm.id,
-                                        ...(tm.id !== "custom" ? { textColor: undefined } : {}),
-                                      })
+                  return (
+                    <div className="space-y-3">
+                      {/* AVATAR */}
+                      {inspectorSelection === "avatar" && (
+                        <>
+                          <section className="dl-card" data-sidebar-group data-sidebar-category="info">
+                            <h3 className="dl-card-title">Avatar &amp; status</h3>
+                            <div className="space-y-3">
+                              <FileUploadSlot
+                                apiBase={apiBase}
+                                compact
+                                label="Profile avatar"
+                                category="avatar"
+                                accept="image/*"
+                                value={config.profile.avatarUrl}
+                                onChange={(url) =>
+                                  patch((p) => ({ ...p, profile: { ...p.profile, avatarUrl: url } }))
+                                }
+                                onUploaded={onUploaded}
+                              />
+                              {discordVerified && config.discord.enabled && (
+                                <div className="dl-well">
+                                  <WidgetToggle
+                                    label="Use Discord avatar"
+                                    checked={config.discord.useDiscordAvatar}
+                                    onChange={(v) =>
+                                      patch((p) => ({
+                                        ...p,
+                                        discord: { ...p.discord, useDiscordAvatar: v },
+                                      }))
                                     }
-                                    className={`py-1 rounded-lg text-[10px] font-medium cursor-pointer ${
-                                      currentTheme === tm.id
-                                        ? "dl-glass-btn dl-glass-btn-on text-white"
-                                        : "dl-glass-btn text-zinc-300 hover:text-white"
-                                    }`}
-                                  >
-                                    {tm.label}
-                                  </button>
-                                ))}
-                              </div>
-
-                              {(currentTheme === "custom" || currentTheme === "theme") && (
-                                <div className="flex items-center justify-between gap-2 pt-0.5">
-                                  <span className="text-[11px] text-zinc-400">Icon color</span>
-                                  <StudioColorPicker
-                                    value={activeIconColor}
-                                    onChange={(hex) =>
-                                      setSelStyle({ textColor: hex })
+                                  />
+                                  {config.discord.useDiscordAvatar && (
+                                    <WidgetToggle
+                                      label="Avatar decoration"
+                                      checked={config.discord.showAvatarDecoration}
+                                      onChange={(v) =>
+                                        patch((p) => ({
+                                          ...p,
+                                          discord: { ...p.discord, showAvatarDecoration: v },
+                                        }))
+                                      }
+                                    />
+                                  )}
+                                  <WidgetToggle
+                                    label="Sync live status dot"
+                                    checked={config.discord.syncStatusDot}
+                                    onChange={(v) =>
+                                      patch((p) => ({
+                                        ...p,
+                                        discord: { ...p.discord, syncStatusDot: v },
+                                      }))
                                     }
-                                    compact
-                                    className="!w-6 !h-6 !rounded-md"
-                                    title="Icon color"
                                   />
                                 </div>
                               )}
-                              <div className="flex items-center justify-between gap-2 pt-0.5">
-                                <span className="text-[11px] text-zinc-400">Text color</span>
-                                <StudioColorPicker
-                                  value={activeTextColor}
-                                  onChange={(hex) => setSelStyle({ socialTextColor: hex })}
-                                  compact
-                                  className="!w-6 !h-6 !rounded-md"
-                                  title="Link text color"
-                                />
-                              </div>
-                            </div>
-                          );
-                        })()}
-
-                        <MiniSlider
-                          label="Icon size"
-                          value={selSocialSize}
-                          min={20}
-                          max={64}
-                          display={`${selSocialSize}px`}
-                          onChange={(v) => setSelStyle({ socialSize: v })}
-                        />
-
-                        {selSocialStyle === "glass-icon" && (
-                          <MiniSlider
-                            label="Icon radius"
-                            value={selSocialRadius}
-                            min={6}
-                            max={64}
-                            display={`${selSocialRadius}px`}
-                            onChange={(v) => setSelStyle({ socialRadius: v })}
-                          />
-                        )}
-
-                        {selectionBase === "links" && (
-                          <MiniSlider
-                            label="Icon gap"
-                            value={selSocialGap}
-                            min={2}
-                            max={24}
-                            display={`${selSocialGap}px`}
-                            onChange={(v) => setSelStyle({ socialGap: v })}
-                          />
-                        )}
-
-                        {visibleSocials.length > 0 && (
-                          <div className="space-y-3 pt-1">
-                            <div className="space-y-1.5">
-                              <span className="block text-[11px] text-zinc-400">Alignment</span>
-                              <div className="grid grid-cols-3 gap-1">
-                                {(
-                                  [
-                                    { id: "left", label: "Left" },
-                                    { id: "center", label: "Center" },
-                                    { id: "right", label: "Right" },
-                                  ] as const
-                                ).map((al) => (
-                                  <button
-                                    key={al.id}
-                                    type="button"
-                                    onClick={() => setSelStyle({ socialAlign: al.id })}
-                                    className={`py-1 rounded-lg text-[10px] font-medium cursor-pointer ${
-                                      selSocialAlign === al.id
-                                        ? "dl-glass-btn dl-glass-btn-on text-white"
-                                        : "dl-glass-btn text-zinc-300 hover:text-white"
-                                    }`}
-                                  >
-                                    {al.label}
-                                  </button>
-                                ))}
-                              </div>
-                            </div>
-
-                            <div className="space-y-1.5">
-                              <span className="block text-[11px] text-zinc-400">Hover physics</span>
-                              <div className="grid grid-cols-4 gap-1">
-                                {(
-                                  [
-                                    { id: "lift", label: "Lift" },
-                                    { id: "scale", label: "Pop" },
-                                    { id: "glow", label: "Glow" },
-                                    { id: "magnetic", label: "Magnet" },
-                                  ] as const
-                                ).map((hx) => (
-                                  <button
-                                    key={hx.id}
-                                    type="button"
-                                    onClick={() => setSelStyle({ buttonHoverEffect: hx.id })}
-                                    className={`py-1 px-0.5 rounded-lg text-[10px] font-medium cursor-pointer ${
-                                      selHoverEffect === hx.id
-                                        ? "dl-glass-btn dl-glass-btn-on text-white"
-                                        : "dl-glass-btn text-zinc-300 hover:text-white"
-                                    }`}
-                                  >
-                                    {hx.label}
-                                  </button>
-                                ))}
-                              </div>
-                            </div>
-                          </div>
-                        )}
-
-                        {!usingPresetInspector && selectionBase === "links" && !selectionKeyInfo?.variantId && visibleSocials.length > 0 && (
-                          <div className="space-y-1.5">
-                            <span className="block text-[11px] text-zinc-400">Links in group</span>
-                            <div className="space-y-1">
-                              {visibleSocials.map((s) => {
-                                const separated = separatedLinkSet.has(s.id);
-                                const platformName = SOCIAL_PLATFORMS.find((p) => p.id === s.platform)?.name;
-                                return (
-                                  <div
-                                    key={s.id}
-                                    className="flex items-center justify-between gap-2 rounded-lg border border-white/[0.06] bg-white/[0.03] px-2 py-1"
-                                  >
-                                    <span
-                                      className={`flex items-center gap-1.5 min-w-0 text-[11px] ${
-                                        separated ? "text-zinc-500" : "text-zinc-200"
-                                      }`}
-                                    >
-                                      <SocialPlatformIcon
-                                        platform={s.platform}
-                                        colored={false}
-                                        className="w-3.5 h-3.5 shrink-0"
-                                      />
-                                      <span className="truncate">{platformName || s.label || s.platform}</span>
-                                    </span>
-                                    <button
-                                      type="button"
-                                      onClick={() => setLinkSeparated(s.id)}
-                                      className="dl-glass-btn shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] text-zinc-300 hover:text-white cursor-pointer"
-                                      title={
-                                        separated
-                                          ? "Move back into the group"
-                                          : "Separate only this link from the group"
+                              {canEditOwnerExtras && (
+                                <>
+                                  <label className="dl-field">
+                                    <span className="dl-field-label">Status line</span>
+                                    <input
+                                      maxLength={100}
+                                      value={config.profile.statusText}
+                                      placeholder="Optional custom status"
+                                      onChange={(e) =>
+                                        patch((p) => ({
+                                          ...p,
+                                          profile: { ...p.profile, statusText: e.target.value },
+                                        }))
                                       }
+                                      className="dl-glass-btn w-full text-white outline-none"
+                                    />
+                                  </label>
+                                  <div className="dl-field">
+                                    <span className="dl-field-label">Status indicator</span>
+                                    <div
+                                      className="dl-choice-grid"
+                                      data-cols="3"
+                                      role="group"
+                                      aria-label="Status indicator"
                                     >
-                                      {separated ? (
-                                        <Group className="w-3 h-3" />
-                                      ) : (
-                                        <Ungroup className="w-3 h-3" />
-                                      )}
-                                      <span>{separated ? "In group" : "Separate"}</span>
+                                      {(
+                                        [
+                                          { id: "none", label: "None" },
+                                          { id: "online", label: "Online" },
+                                          { id: "idle", label: "Idle" },
+                                          { id: "dnd", label: "DND" },
+                                          { id: "offline", label: "Offline" },
+                                        ] as const
+                                      ).map((st) => (
+                                        <button
+                                          key={st.id}
+                                          type="button"
+                                          aria-pressed={config.profile.statusDot === st.id}
+                                          onClick={() =>
+                                            patch((p) => ({
+                                              ...p,
+                                              profile: { ...p.profile, statusDot: st.id },
+                                            }))
+                                          }
+                                          className="dl-choice"
+                                        >
+                                          {st.label}
+                                        </button>
+                                      ))}
+                                    </div>
+                                  </div>
+                                </>
+                              )}
+                            </div>
+                          </section>
+
+                          <section className="dl-card" data-sidebar-group data-sidebar-category="appearance">
+                            <h3 className="dl-card-title">Shape &amp; size</h3>
+                            <div className="space-y-3">
+                              <div className="dl-field">
+                                <span className="dl-field-label">Shape</span>
+                                <div className="dl-choice-grid" data-cols="3" role="group" aria-label="Avatar shape">
+                                  {(["circle", "rounded", "square"] as const).map((sh) => (
+                                    <button
+                                      key={sh}
+                                      type="button"
+                                      aria-pressed={appearance.avatarShape === sh}
+                                      onClick={() =>
+                                        patch((p) => ({
+                                          ...p,
+                                          appearance: { ...p.appearance, avatarShape: sh },
+                                        }))
+                                      }
+                                      className="dl-choice capitalize"
+                                    >
+                                      {sh}
                                     </button>
+                                  ))}
+                                </div>
+                              </div>
+                              <MiniSlider
+                                label="Size"
+                                value={clamp(selectedItem.w ?? 88, 40, 220)}
+                                min={40}
+                                max={220}
+                                step={2}
+                                display={`${Math.round(selectedItem.w ?? 88)}px`}
+                                onChange={(v) =>
+                                  updateInspectorItem("avatar", (cur) => ({ ...cur, w: v, h: v }))
+                                }
+                              />
+                            </div>
+                          </section>
+
+                          <section className="dl-card" data-sidebar-group data-sidebar-category="motion">
+                            <h3 className="dl-card-title">Ring &amp; glow</h3>
+                            <div className="space-y-3">
+                              <div className="dl-field">
+                                <span className="dl-field-label">Avatar ring</span>
+                                <div className="dl-choice-grid" data-cols="3" role="group" aria-label="Avatar ring">
+                                  {(
+                                    [
+                                      { id: "none", label: "None" },
+                                      { id: "solid", label: "Solid" },
+                                      { id: "pulse", label: "Pulse" },
+                                      { id: "spin-gradient", label: "Spin" },
+                                      { id: "spin-aura", label: "Aura" },
+                                    ] as const
+                                  ).map((rm) => (
+                                    <button
+                                      key={rm.id}
+                                      type="button"
+                                      aria-pressed={appearance.avatarRing === rm.id}
+                                      onClick={() =>
+                                        patch((p) => ({
+                                          ...p,
+                                          appearance: { ...p.appearance, avatarRing: rm.id },
+                                        }))
+                                      }
+                                      className="dl-choice"
+                                    >
+                                      {rm.label}
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+                              {appearance.avatarRing !== "none" && (
+                                <div className="dl-well">
+                                  <ColorRow
+                                    label={
+                                      appearance.avatarRing === "spin-gradient" ||
+                                      appearance.avatarRing === "spin-aura"
+                                        ? "Primary ring color"
+                                        : "Ring color"
+                                    }
+                                    value={appearance.avatarRingColor || appearance.accentColor}
+                                    onChange={(hex) =>
+                                      patch((p) => ({
+                                        ...p,
+                                        appearance: { ...p.appearance, avatarRingColor: hex },
+                                      }))
+                                    }
+                                  />
+                                  {(appearance.avatarRing === "spin-gradient" ||
+                                    appearance.avatarRing === "spin-aura") && (
+                                    <ColorRow
+                                      label="Secondary ring color"
+                                      value={appearance.avatarRingColorB || appearance.secondaryAccent}
+                                      onChange={(hex) =>
+                                        patch((p) => ({
+                                          ...p,
+                                          appearance: { ...p.appearance, avatarRingColorB: hex },
+                                        }))
+                                      }
+                                    />
+                                  )}
+                                  <MiniSlider
+                                    label="Ring thickness"
+                                    value={appearance.avatarRingThickness ?? 2}
+                                    min={0}
+                                    max={8}
+                                    display={`${appearance.avatarRingThickness ?? 2}px`}
+                                    onChange={(v) =>
+                                      patch((p) => ({
+                                        ...p,
+                                        appearance: { ...p.appearance, avatarRingThickness: v },
+                                      }))
+                                    }
+                                  />
+                                </div>
+                              )}
+                              {renderGlowControls()}
+                            </div>
+                          </section>
+                        </>
+                      )}
+
+                      {/* DISPLAY NAME */}
+                      {selectionBase === "name" && (
+                        <>
+                          <section className="dl-card" data-sidebar-group data-sidebar-category="info">
+                            <h3 className="dl-card-title">Identity</h3>
+                            <div className="space-y-3">
+                              <label className="dl-field">
+                                <span className="dl-field-label">Display name</span>
+                                <input
+                                  maxLength={60}
+                                  value={config.profile.displayName}
+                                  onChange={(e) =>
+                                    patch((p) => ({
+                                      ...p,
+                                      profile: { ...p.profile, displayName: e.target.value },
+                                    }))
+                                  }
+                                  className="dl-glass-btn w-full text-white outline-none"
+                                />
+                              </label>
+                              <WidgetToggle
+                                label="Copy @handle on click"
+                                checked={appearance.showCopyHandle ?? true}
+                                onChange={(showCopyHandle) =>
+                                  patch((p) => ({
+                                    ...p,
+                                    appearance: { ...p.appearance, showCopyHandle },
+                                  }))
+                                }
+                              />
+                              <WidgetToggle
+                                label="Animated browser tab title"
+                                checked={appearance.animatedTabTitle ?? false}
+                                onChange={(animatedTabTitle) =>
+                                  patch((p) => ({
+                                    ...p,
+                                    appearance: { ...p.appearance, animatedTabTitle },
+                                  }))
+                                }
+                              />
+                              {(() => {
+                                const verifiedBadge = config.badges.find(
+                                  (b) => b.id === "official-verified"
+                                );
+                                if (!verifiedBadge) return null;
+                                return (
+                                  <div className="dl-well">
+                                    <WidgetToggle
+                                      label="Verified badge"
+                                      checked={verifiedBadge.visible}
+                                      onChange={(visible) =>
+                                        patch((p) => ({
+                                          ...p,
+                                          badges: p.badges.map((b) =>
+                                            b.id === "official-verified" ? { ...b, visible } : b
+                                          ),
+                                        }))
+                                      }
+                                    />
+                                    {verifiedBadge.visible && (
+                                      <div className="dl-field">
+                                        <span className="dl-field-label">Verified position</span>
+                                        <div
+                                          className="dl-choice-grid"
+                                          data-cols="3"
+                                          role="group"
+                                          aria-label="Verified position"
+                                        >
+                                          {(
+                                            [
+                                              { id: "badges", label: "Badges" },
+                                              { id: "left", label: "Left" },
+                                              { id: "right", label: "Right" },
+                                            ] as const
+                                          ).map((vp) => (
+                                            <button
+                                              key={vp.id}
+                                              type="button"
+                                              aria-pressed={verifiedPos === vp.id}
+                                              onClick={() =>
+                                                patch((p) => ({
+                                                  ...p,
+                                                  appearance: { ...p.appearance, verifiedPosition: vp.id },
+                                                }))
+                                              }
+                                              className="dl-choice"
+                                            >
+                                              {vp.label}
+                                            </button>
+                                          ))}
+                                        </div>
+                                      </div>
+                                    )}
                                   </div>
                                 );
-                              })}
+                              })()}
                             </div>
-                            {visibleSocials.length > 1 && (
+                          </section>
+
+                          <section className="dl-card" data-sidebar-group data-sidebar-category="appearance">
+                            <h3 className="dl-card-title">Typography</h3>
+                            <div className="space-y-3">
+                              {renderFontField("name")}
+                              <MiniSlider
+                                label="Font size"
+                                value={selNameFontSize}
+                                min={16}
+                                max={56}
+                                display={`${selNameFontSize}px`}
+                                onChange={(v) => setSelStyle({ nameFontSize: v })}
+                              />
+                              {renderTextColorRow()}
+                            </div>
+                          </section>
+
+                          <section className="dl-card" data-sidebar-group data-sidebar-category="motion">
+                            <h3 className="dl-card-title">Effect &amp; glow</h3>
+                            <div className="space-y-3">
+                              <div className="dl-field">
+                                <span className="dl-field-label">Name effect</span>
+                                <div className="dl-choice-grid" role="group" aria-label="Name effect">
+                                  {(["none", "glow", "shimmer", "typewriter"] as const).map((ef) => (
+                                    <button
+                                      key={ef}
+                                      type="button"
+                                      aria-pressed={selNameEffect === ef}
+                                      onClick={() =>
+                                        setSelStyle({
+                                          usernameEffect: ef,
+                                          ...(ef === "glow"
+                                            ? { glow: true }
+                                            : ef === "none"
+                                              ? { glow: false }
+                                              : {}),
+                                        })
+                                      }
+                                      className="dl-choice capitalize"
+                                    >
+                                      {ef}
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+                              {renderGlowControls()}
+                            </div>
+                          </section>
+                        </>
+                      )}
+
+                      {/* BADGES */}
+                      {selectionBase === "badges" && (
+                        <>
+                          <section className="dl-card" data-sidebar-group data-sidebar-category="info">
+                            <h3 className="dl-card-title">Badges</h3>
+                            <div className="space-y-2.5">
                               <button
                                 type="button"
-                                onClick={() =>
-                                  linkLayout.separated.length > 0 ? groupAllLinks(true) : separateAllLinks()
+                                onClick={() => openInspectorPicker(inspectorSelection || "", "badges")}
+                                aria-pressed={
+                                  pickerTarget?.id === inspectorSelection && pickerTarget.kind === "badges"
                                 }
-                                className="dl-glass-btn w-full flex items-center justify-center gap-1.5 py-1.5 rounded-lg text-xs text-white transition cursor-pointer"
+                                className="dl-action-btn"
                               >
-                                {linkLayout.separated.length > 0 ? (
-                                  <>
-                                    <Group className="w-3.5 h-3.5" />
-                                    <span>Group all links</span>
-                                  </>
-                                ) : (
-                                  <>
-                                    <Ungroup className="w-3.5 h-3.5" />
-                                    <span>Separate all links</span>
-                                  </>
+                                <Layers className="h-3.5 w-3.5" />
+                                <span>Choose badges</span>
+                              </button>
+                              <WidgetToggle
+                                label="Show descriptions on hover"
+                                checked={appearance.badgeShowDescriptions !== false}
+                                onChange={(badgeShowDescriptions) =>
+                                  patch((p) => ({
+                                    ...p,
+                                    appearance: { ...p.appearance, badgeShowDescriptions },
+                                  }))
+                                }
+                              />
+                              <WidgetToggle
+                                label="Donator pulse"
+                                checked={appearance.donatorAnimated !== false}
+                                onChange={(donatorAnimated) =>
+                                  patch((p) => ({
+                                    ...p,
+                                    appearance: { ...p.appearance, donatorAnimated },
+                                  }))
+                                }
+                              />
+                            </div>
+                          </section>
+
+                          <section className="dl-card" data-sidebar-group data-sidebar-category="appearance">
+                            <h3 className="dl-card-title">Layout &amp; color</h3>
+                            <div className="space-y-3">
+                              <div className="dl-field">
+                                <span className="dl-field-label">Color mode</span>
+                                <div className="dl-choice-grid" role="group" aria-label="Badge color mode">
+                                  {(
+                                    [
+                                      { id: "mono", label: "Monochrome" },
+                                      { id: "original", label: "Original" },
+                                    ] as const
+                                  ).map((mode) => {
+                                    const active =
+                                      (selectedItem.style?.textColor === "original" ? "original" : "mono") ===
+                                      mode.id;
+                                    return (
+                                      <button
+                                        key={mode.id}
+                                        type="button"
+                                        aria-pressed={active}
+                                        onClick={() =>
+                                          setSelStyle({
+                                            textColor: mode.id === "original" ? "original" : undefined,
+                                          })
+                                        }
+                                        className="dl-choice"
+                                      >
+                                        {mode.label}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                              <div className="dl-field">
+                                <span className="dl-field-label">Overflow</span>
+                                <div className="dl-choice-grid" role="group" aria-label="Badge overflow">
+                                  {(
+                                    [
+                                      { id: "wrap", label: "Wrap" },
+                                      { id: "marquee", label: "Marquee" },
+                                    ] as const
+                                  ).map((ov) => (
+                                    <button
+                                      key={ov.id}
+                                      type="button"
+                                      aria-pressed={selBadgeOverflow === ov.id}
+                                      onClick={() => setSelStyle({ badgeOverflow: ov.id })}
+                                      className="dl-choice"
+                                    >
+                                      {ov.label}
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+                              <MiniSlider
+                                label="Badges visible at once"
+                                value={selBadgeVisibleCount}
+                                min={0}
+                                max={12}
+                                display={selBadgeVisibleCount === 0 ? "All" : String(selBadgeVisibleCount)}
+                                onChange={(v) => setSelStyle({ badgeVisibleCount: v })}
+                              />
+                              <MiniSlider
+                                label="Badges per row"
+                                value={clamp(selBadgeColumns, 0, 6)}
+                                min={0}
+                                max={6}
+                                display={selBadgeColumns === 0 ? "Auto" : `${selBadgeColumns} col`}
+                                onChange={(v) => setSelStyle({ columns: v })}
+                              />
+                            </div>
+                          </section>
+
+                          <section className="dl-card" data-sidebar-group data-sidebar-category="motion">
+                            <h3 className="dl-card-title">Glow &amp; shimmer</h3>
+                            <div className="space-y-3">
+                              {renderGlowControls()}
+                              <WidgetToggle
+                                label="Icon shimmer"
+                                checked={Boolean(selBadgeShimmer)}
+                                onChange={(badgeShimmer) => setSelStyle({ badgeShimmer })}
+                              />
+                            </div>
+                          </section>
+                        </>
+                      )}
+
+                      {/* BIO */}
+                      {selectionBase === "bio" && (
+                        <>
+                          <section className="dl-card" data-sidebar-group data-sidebar-category="info">
+                            <h3 className="dl-card-title">Bio text</h3>
+                            <div className="space-y-3">
+                              <label className="dl-field">
+                                <span className="dl-field-label">Bio</span>
+                                <textarea
+                                  maxLength={360}
+                                  value={config.profile.bio}
+                                  onChange={(e) =>
+                                    patch((p) => ({ ...p, profile: { ...p.profile, bio: e.target.value } }))
+                                  }
+                                  className="dl-glass-btn min-h-20 w-full text-white outline-none"
+                                />
+                              </label>
+                              <div className="dl-field">
+                                <span className="dl-field-label">Text align</span>
+                                <div className="dl-choice-grid" data-cols="4" role="group" aria-label="Bio alignment">
+                                  {(
+                                    [
+                                      { id: "auto", label: "Auto" },
+                                      { id: "left", label: "Left" },
+                                      { id: "center", label: "Center" },
+                                      { id: "right", label: "Right" },
+                                    ] as const
+                                  ).map((al) => (
+                                    <button
+                                      key={al.id}
+                                      type="button"
+                                      aria-pressed={selBioAlign === al.id}
+                                      onClick={() => setSelStyle({ bioAlign: al.id })}
+                                      className="dl-choice"
+                                    >
+                                      {al.label}
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+                              <div className="dl-field">
+                                <span className="dl-field-label">Text columns</span>
+                                <div className="dl-choice-grid" data-cols="4" role="group" aria-label="Bio columns">
+                                  {(
+                                    [
+                                      { id: 0, label: "Auto" },
+                                      { id: 1, label: "1" },
+                                      { id: 2, label: "2" },
+                                      { id: 3, label: "3" },
+                                    ] as const
+                                  ).map((col) => (
+                                    <button
+                                      key={col.id}
+                                      type="button"
+                                      aria-pressed={selBioColumns === col.id}
+                                      onClick={() => setSelStyle({ columns: col.id })}
+                                      className="dl-choice"
+                                    >
+                                      {col.label}
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+                            </div>
+                          </section>
+
+                          <section className="dl-card" data-sidebar-group data-sidebar-category="appearance">
+                            <h3 className="dl-card-title">Typography</h3>
+                            <div className="space-y-3">
+                              {renderFontField("bio")}
+                              <MiniSlider
+                                label="Font size"
+                                value={selBioFontSize}
+                                min={11}
+                                max={24}
+                                step={0.5}
+                                display={`${selBioFontSize}px`}
+                                onChange={(v) => setSelStyle({ bioFontSize: v })}
+                              />
+                              {renderTextColorRow()}
+                            </div>
+                          </section>
+
+                          <section className="dl-card" data-sidebar-group data-sidebar-category="motion">
+                            <h3 className="dl-card-title">Animation &amp; glow</h3>
+                            <div className="space-y-3">
+                              <div className="dl-field">
+                                <span className="dl-field-label">Bio animation</span>
+                                <div className="dl-choice-grid" role="group" aria-label="Bio animation">
+                                  {(
+                                    [
+                                      { id: "static", label: "Static", premium: false },
+                                      { id: "fade", label: "Fade", premium: false },
+                                      { id: "typewriter", label: "Type", premium: true },
+                                      { id: "slide", label: "Slide", premium: true },
+                                    ] as const
+                                  )
+                                    .filter((ba) => !ba.premium || hasPremium)
+                                    .map((ba) => (
+                                      <button
+                                        key={ba.id}
+                                        type="button"
+                                        aria-pressed={selBioAnimation === ba.id}
+                                        onClick={() => setSelStyle({ bioAnimation: ba.id })}
+                                        className="dl-choice"
+                                      >
+                                        {ba.label}
+                                      </button>
+                                    ))}
+                                </div>
+                              </div>
+                              {selBioAnimation !== "static" && (
+                                <MiniSlider
+                                  label="Rotation pause"
+                                  value={selBioSpeedMs}
+                                  min={1200}
+                                  max={8000}
+                                  step={200}
+                                  display={`${(selBioSpeedMs / 1000).toFixed(1)}s`}
+                                  onChange={(v) => setSelStyle({ bioSpeedMs: v })}
+                                />
+                              )}
+                              {renderGlowControls()}
+                            </div>
+                          </section>
+                        </>
+                      )}
+
+                      {/* META (Location, Clock, Tags) */}
+                      {selectionBase === "meta" && (
+                        <>
+                          {isOwner && (
+                            <>
+                              <section className="dl-card" data-sidebar-group data-sidebar-category="info">
+                                <h3 className="dl-card-title">Location &amp; clock</h3>
+                                <div className="space-y-2.5">
+                                  <label className="dl-field">
+                                    <span className="dl-field-label">Location</span>
+                                    <input
+                                      maxLength={60}
+                                      value={config.profile.location}
+                                      onChange={(e) =>
+                                        patch((p) => ({
+                                          ...p,
+                                          profile: { ...p.profile, location: e.target.value },
+                                        }))
+                                      }
+                                      className="dl-glass-btn w-full text-white outline-none"
+                                    />
+                                  </label>
+                                  <WidgetDesignSelect
+                                    label="Quick timezone"
+                                    value={
+                                      STUDIO_TIMEZONE_PRESETS.some(
+                                        (tz) => tz.value === config.profile.timezone
+                                      )
+                                        ? config.profile.timezone
+                                        : "__custom__"
+                                    }
+                                    onChange={(val) => {
+                                      if (val !== "__custom__") {
+                                        patch((p) => ({
+                                          ...p,
+                                          profile: { ...p.profile, timezone: val },
+                                        }));
+                                      }
+                                    }}
+                                    options={[
+                                      ...STUDIO_TIMEZONE_PRESETS,
+                                      ...(!STUDIO_TIMEZONE_PRESETS.some(
+                                        (tz) => tz.value === config.profile.timezone
+                                      )
+                                        ? [
+                                            {
+                                              value: "__custom__",
+                                              label: `Custom (${config.profile.timezone || "None"})`,
+                                            },
+                                          ]
+                                        : []),
+                                    ]}
+                                  />
+                                  <label className="dl-field">
+                                    <span className="dl-field-label">Exact IANA timezone</span>
+                                    <input
+                                      maxLength={60}
+                                      value={config.profile.timezone}
+                                      placeholder="Europe/Madrid"
+                                      onChange={(e) =>
+                                        patch((p) => ({
+                                          ...p,
+                                          profile: { ...p.profile, timezone: e.target.value },
+                                        }))
+                                      }
+                                      className="dl-glass-btn w-full font-mono text-white outline-none"
+                                    />
+                                  </label>
+                                  <button
+                                    type="button"
+                                    className="dl-action-btn"
+                                    onClick={() => {
+                                      try {
+                                        const timezone =
+                                          Intl.DateTimeFormat().resolvedOptions().timeZone;
+                                        if (timezone) {
+                                          patch((p) => ({
+                                            ...p,
+                                            profile: { ...p.profile, timezone, showClock: true },
+                                          }));
+                                          notify?.(`Timezone set to ${timezone}`);
+                                        }
+                                      } catch {
+                                        notify?.("Could not auto-detect timezone", "err");
+                                      }
+                                    }}
+                                  >
+                                    Auto-detect my timezone
+                                  </button>
+                                  <div className="dl-field">
+                                    <span className="dl-field-label">Time format</span>
+                                    <div className="dl-choice-grid" role="group" aria-label="Time format">
+                                      {(["24h", "12h"] as const).map((fmt) => (
+                                        <button
+                                          key={fmt}
+                                          type="button"
+                                          aria-pressed={config.profile.clockFormat === fmt}
+                                          onClick={() =>
+                                            patch((p) => ({
+                                              ...p,
+                                              profile: { ...p.profile, clockFormat: fmt },
+                                            }))
+                                          }
+                                          className="dl-choice"
+                                        >
+                                          {fmt === "24h" ? "24-hour" : "12-hour"}
+                                        </button>
+                                      ))}
+                                    </div>
+                                  </div>
+                                  <WidgetToggle
+                                    label="Show live clock"
+                                    checked={config.profile.showClock}
+                                    onChange={(showClock) =>
+                                      patch((p) => ({ ...p, profile: { ...p.profile, showClock } }))
+                                    }
+                                  />
+                                  <WidgetToggle
+                                    label="Show seconds"
+                                    checked={config.profile.clockShowSeconds}
+                                    onChange={(clockShowSeconds) =>
+                                      patch((p) => ({
+                                        ...p,
+                                        profile: { ...p.profile, clockShowSeconds },
+                                      }))
+                                    }
+                                  />
+                                  <WidgetToggle
+                                    label="Show date"
+                                    checked={config.profile.clockShowDate}
+                                    onChange={(clockShowDate) =>
+                                      patch((p) => ({
+                                        ...p,
+                                        profile: { ...p.profile, clockShowDate },
+                                      }))
+                                    }
+                                  />
+                                </div>
+                              </section>
+
+                              <section className="dl-card" data-sidebar-group data-sidebar-category="info">
+                                <h3 className="dl-card-title">Profile tags</h3>
+                                <div className="space-y-2.5">
+                                  {(config.profile.tags ?? []).length > 0 && (
+                                    <div className="flex flex-wrap gap-1.5">
+                                      {(config.profile.tags ?? []).map((tag, idx) => (
+                                        <span
+                                          key={`${tag}-${idx}`}
+                                          className="inline-flex items-center gap-1 rounded-md border border-white/10 bg-white/[0.05] px-2 py-0.5 text-[11px] text-zinc-200"
+                                        >
+                                          <span>{tag}</span>
+                                          <button
+                                            type="button"
+                                            aria-label={`Remove tag ${tag}`}
+                                            onClick={() =>
+                                              patch((p) => ({
+                                                ...p,
+                                                profile: {
+                                                  ...p.profile,
+                                                  tags: (p.profile.tags ?? []).filter((_, i) => i !== idx),
+                                                },
+                                              }))
+                                            }
+                                            className="text-zinc-400 hover:text-white cursor-pointer"
+                                          >
+                                            ×
+                                          </button>
+                                        </span>
+                                      ))}
+                                    </div>
+                                  )}
+                                  <div className="flex items-center gap-1.5">
+                                    <input
+                                      maxLength={32}
+                                      value={tagDraft}
+                                      placeholder="Add tag (max 8)"
+                                      onChange={(e) => setTagDraft(e.target.value)}
+                                      onKeyDown={(e) => {
+                                        if (e.key === "Enter") {
+                                          e.preventDefault();
+                                          const clean = tagDraft.trim();
+                                          if (!clean || (config.profile.tags ?? []).length >= 8) return;
+                                          patch((p) => ({
+                                            ...p,
+                                            profile: {
+                                              ...p.profile,
+                                              tags: [...(p.profile.tags ?? []), clean].slice(0, 8),
+                                            },
+                                          }));
+                                          setTagDraft("");
+                                        }
+                                      }}
+                                      className="dl-glass-btn min-w-0 flex-1 text-white outline-none"
+                                    />
+                                    <button
+                                      type="button"
+                                      disabled={!tagDraft.trim() || (config.profile.tags ?? []).length >= 8}
+                                      onClick={() => {
+                                        const clean = tagDraft.trim();
+                                        if (!clean || (config.profile.tags ?? []).length >= 8) return;
+                                        patch((p) => ({
+                                          ...p,
+                                          profile: {
+                                            ...p.profile,
+                                            tags: [...(p.profile.tags ?? []), clean].slice(0, 8),
+                                          },
+                                        }));
+                                        setTagDraft("");
+                                      }}
+                                      className="dl-action-btn !w-auto px-3 disabled:opacity-40"
+                                    >
+                                      Add
+                                    </button>
+                                  </div>
+                                </div>
+                              </section>
+                            </>
+                          )}
+
+                          <section className="dl-card" data-sidebar-group data-sidebar-category="appearance">
+                            <h3 className="dl-card-title">Chip style</h3>
+                            <div className="space-y-3">
+                              <div className="dl-field">
+                                <span className="dl-field-label">Style</span>
+                                <div className="dl-choice-grid" data-cols="3" role="group" aria-label="Chip style">
+                                  {(
+                                    [
+                                      { id: "glass", label: "Glass" },
+                                      { id: "pill", label: "Pill" },
+                                      { id: "minimal", label: "Minimal" },
+                                    ] as const
+                                  ).map((st) => (
+                                    <button
+                                      key={st.id}
+                                      type="button"
+                                      aria-pressed={config.profile.metaChipStyle === st.id}
+                                      onClick={() =>
+                                        patch((p) => ({
+                                          ...p,
+                                          profile: { ...p.profile, metaChipStyle: st.id },
+                                        }))
+                                      }
+                                      className="dl-choice"
+                                    >
+                                      {st.label}
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+                              {renderTextColorRow()}
+                            </div>
+                          </section>
+
+                          <section className="dl-card" data-sidebar-group data-sidebar-category="motion">
+                            <h3 className="dl-card-title">Glow</h3>
+                            {renderGlowControls()}
+                          </section>
+                        </>
+                      )}
+
+                      {/* VIEWS */}
+                      {selectionBase === "views" && (
+                        <>
+                          <ViewCounterControls
+                            variant="inspector"
+                            value={viewCounterValues}
+                            onChange={handleViewCounterChange}
+                            showPosition={usingPresetInspector}
+                            isOwner={isOwner}
+                            ownerSummary={ownerTrackingSummary}
+                          />
+                          <section className="dl-card" data-sidebar-group data-sidebar-category="appearance">
+                            <h3 className="dl-card-title">Text color</h3>
+                            {renderTextColorRow()}
+                          </section>
+                          <section className="dl-card" data-sidebar-group data-sidebar-category="motion">
+                            <h3 className="dl-card-title">Glow</h3>
+                            {renderGlowControls()}
+                          </section>
+                        </>
+                      )}
+
+                      {/* LINKS / SINGLE LINK */}
+                      {(selectionBase === "links" || selectionBase === "link") && (() => {
+                        const currentTheme = selSocialIconTheme;
+                        const activeIconColor =
+                          selectedItem.style?.textColor ||
+                          (currentTheme === "theme"
+                            ? appearance.accentColor
+                            : appearance.socialIconColor) ||
+                          appearance.iconColor ||
+                          appearance.textColor;
+                        const activeTextColor = resolveSocialTextColor(
+                          currentTheme,
+                          selectedItem.style?.socialTextColor ?? appearance.socialTextColor,
+                          appearance.textColor || "#F4F4F8"
+                        );
+                        return (
+                          <>
+                            <section className="dl-card" data-sidebar-group data-sidebar-category="info">
+                              <h3 className="dl-card-title">Links</h3>
+                              <div className="space-y-2.5">
+                                {selectionBase === "links" && (
+                                  <button
+                                    type="button"
+                                    onClick={() => openInspectorPicker(inspectorSelection || "", "links")}
+                                    aria-pressed={
+                                      pickerTarget?.id === inspectorSelection &&
+                                      pickerTarget.kind === "links"
+                                    }
+                                    className="dl-action-btn"
+                                  >
+                                    <Layers className="h-3.5 w-3.5" />
+                                    <span>Choose links</span>
+                                  </button>
                                 )}
+                                {usingPresetInspector && visibleSocials.length > 1 && (
+                                  <button
+                                    type="button"
+                                    className="dl-action-btn"
+                                    onClick={togglePresetLinkGrouping}
+                                  >
+                                    {config.customCanvas?.presetLinksSeparated?.[appearance.layout] ? (
+                                      <>
+                                        <Group className="h-3.5 w-3.5" />
+                                        <span>Group links</span>
+                                      </>
+                                    ) : (
+                                      <>
+                                        <Ungroup className="h-3.5 w-3.5" />
+                                        <span>Separate links</span>
+                                      </>
+                                    )}
+                                  </button>
+                                )}
+                                {!usingPresetInspector &&
+                                  selectionBase === "links" &&
+                                  !selectionKeyInfo?.variantId &&
+                                  visibleSocials.length > 0 && (
+                                    <div className="space-y-2">
+                                      <span className="dl-field-label">Links in group</span>
+                                      <div className="space-y-1.5">
+                                        {visibleSocials.map((s) => {
+                                          const separated = separatedLinkSet.has(s.id);
+                                          const platformName = SOCIAL_PLATFORMS.find(
+                                            (p) => p.id === s.platform
+                                          )?.name;
+                                          return (
+                                            <div
+                                              key={s.id}
+                                              className="flex items-center justify-between gap-2 rounded-lg border border-white/[0.06] bg-white/[0.025] px-2.5 py-1.5"
+                                            >
+                                              <span
+                                                className={`flex items-center gap-1.5 min-w-0 text-[11.5px] ${
+                                                  separated ? "text-zinc-500" : "text-zinc-200"
+                                                }`}
+                                              >
+                                                <SocialPlatformIcon
+                                                  platform={s.platform}
+                                                  colored={false}
+                                                  className="w-3.5 h-3.5 shrink-0"
+                                                />
+                                                <span className="truncate">
+                                                  {platformName || s.label || s.platform}
+                                                </span>
+                                              </span>
+                                              <button
+                                                type="button"
+                                                onClick={() => setLinkSeparated(s.id)}
+                                                className="dl-action-btn !w-auto !py-1 !px-2 !text-[10.5px]"
+                                                title={
+                                                  separated
+                                                    ? "Move back into the group"
+                                                    : "Separate only this link from the group"
+                                                }
+                                              >
+                                                {separated ? (
+                                                  <Group className="w-3 h-3" />
+                                                ) : (
+                                                  <Ungroup className="w-3 h-3" />
+                                                )}
+                                                <span>{separated ? "In group" : "Separate"}</span>
+                                              </button>
+                                            </div>
+                                          );
+                                        })}
+                                      </div>
+                                      {visibleSocials.length > 1 && (
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            linkLayout.separated.length > 0
+                                              ? groupAllLinks(true)
+                                              : separateAllLinks()
+                                          }
+                                          className="dl-action-btn"
+                                        >
+                                          {linkLayout.separated.length > 0 ? (
+                                            <>
+                                              <Group className="w-3.5 h-3.5" />
+                                              <span>Group all links</span>
+                                            </>
+                                          ) : (
+                                            <>
+                                              <Ungroup className="w-3.5 h-3.5" />
+                                              <span>Separate all links</span>
+                                            </>
+                                          )}
+                                        </button>
+                                      )}
+                                    </div>
+                                  )}
+                                {!usingPresetInspector &&
+                                  selectionBase === "link" &&
+                                  !selectionKeyInfo?.variantId && (
+                                    <button
+                                      type="button"
+                                      onClick={() => reattachLinkToGroup(inspectorSelection.slice(5))}
+                                      className="dl-action-btn"
+                                    >
+                                      <Group className="w-3.5 h-3.5" />
+                                      <span>Move into group</span>
+                                    </button>
+                                  )}
+                              </div>
+                            </section>
+
+                            <section className="dl-card" data-sidebar-group data-sidebar-category="appearance">
+                              <h3 className="dl-card-title">Style &amp; colors</h3>
+                              <div className="space-y-3">
+                                <div className="dl-field">
+                                  <span className="dl-field-label">Link style</span>
+                                  <div className="dl-choice-grid" data-cols="3" role="group" aria-label="Link style">
+                                    {(
+                                      [
+                                        { id: "glass-icon", label: "Icons" },
+                                        { id: "glass-pill", label: "Pills" },
+                                        { id: "minimal", label: "Minimal" },
+                                      ] as const
+                                    ).map((st) => (
+                                      <button
+                                        key={st.id}
+                                        type="button"
+                                        aria-pressed={selSocialStyle === st.id}
+                                        onClick={() => setSelStyle({ socialStyle: st.id })}
+                                        className="dl-choice"
+                                      >
+                                        {st.label}
+                                      </button>
+                                    ))}
+                                  </div>
+                                </div>
+                                {selSocialStyle !== "minimal" && (
+                                  <div className="dl-field">
+                                    <span className="dl-field-label">Button finish</span>
+                                    <div className="dl-choice-grid" data-cols="3" role="group" aria-label="Button finish">
+                                      {(
+                                        [
+                                          { id: "glass", label: "Glass" },
+                                          { id: "shimmer", label: "Shimmer" },
+                                          { id: "themed", label: "Themed" },
+                                        ] as const
+                                      ).map((fin) => (
+                                        <button
+                                          key={fin.id}
+                                          type="button"
+                                          aria-pressed={selSocialFinish === fin.id}
+                                          onClick={() => setSelStyle({ socialButtonFinish: fin.id })}
+                                          className="dl-choice"
+                                        >
+                                          {fin.label}
+                                        </button>
+                                      ))}
+                                    </div>
+                                  </div>
+                                )}
+                                <div className="dl-field">
+                                  <span className="dl-field-label">Icon color mode</span>
+                                  <div className="dl-choice-grid" data-cols="3" role="group" aria-label="Icon color mode">
+                                    {(
+                                      [
+                                        { id: "platform", label: "Platform" },
+                                        { id: "theme", label: "Theme" },
+                                        { id: "custom", label: "Custom" },
+                                      ] as const
+                                    ).map((tm) => (
+                                      <button
+                                        key={tm.id}
+                                        type="button"
+                                        aria-pressed={currentTheme === tm.id}
+                                        onClick={() =>
+                                          setSelStyle({
+                                            socialIconTheme: tm.id,
+                                            ...(tm.id !== "custom" ? { textColor: undefined } : {}),
+                                          })
+                                        }
+                                        className="dl-choice"
+                                      >
+                                        {tm.label}
+                                      </button>
+                                    ))}
+                                  </div>
+                                </div>
+                                {(currentTheme === "custom" || currentTheme === "theme") && (
+                                  <ColorRow
+                                    label="Icon color"
+                                    value={activeIconColor}
+                                    onChange={(hex) => setSelStyle({ textColor: hex })}
+                                  />
+                                )}
+                                <ColorRow
+                                  label="Text color"
+                                  value={activeTextColor}
+                                  onChange={(hex) => setSelStyle({ socialTextColor: hex })}
+                                />
+                                <MiniSlider
+                                  label="Icon size"
+                                  value={selSocialSize}
+                                  min={20}
+                                  max={64}
+                                  display={`${selSocialSize}px`}
+                                  onChange={(v) => setSelStyle({ socialSize: v })}
+                                />
+                                {selSocialStyle === "glass-icon" && (
+                                  <MiniSlider
+                                    label="Icon radius"
+                                    value={selSocialRadius}
+                                    min={6}
+                                    max={64}
+                                    display={`${selSocialRadius}px`}
+                                    onChange={(v) => setSelStyle({ socialRadius: v })}
+                                  />
+                                )}
+                                {selectionBase === "links" && (
+                                  <MiniSlider
+                                    label="Icon gap"
+                                    value={selSocialGap}
+                                    min={2}
+                                    max={24}
+                                    display={`${selSocialGap}px`}
+                                    onChange={(v) => setSelStyle({ socialGap: v })}
+                                  />
+                                )}
+                                {visibleSocials.length > 0 && (
+                                  <div className="dl-field">
+                                    <span className="dl-field-label">Alignment</span>
+                                    <div className="dl-choice-grid" data-cols="3" role="group" aria-label="Link alignment">
+                                      {(
+                                        [
+                                          { id: "left", label: "Left" },
+                                          { id: "center", label: "Center" },
+                                          { id: "right", label: "Right" },
+                                        ] as const
+                                      ).map((al) => (
+                                        <button
+                                          key={al.id}
+                                          type="button"
+                                          aria-pressed={selSocialAlign === al.id}
+                                          onClick={() => setSelStyle({ socialAlign: al.id })}
+                                          className="dl-choice"
+                                        >
+                                          {al.label}
+                                        </button>
+                                      ))}
+                                    </div>
+                                  </div>
+                                )}
+                              </div>
+                            </section>
+
+                            <section className="dl-card" data-sidebar-group data-sidebar-category="motion">
+                              <h3 className="dl-card-title">Hover &amp; glow</h3>
+                              <div className="space-y-3">
+                                {visibleSocials.length > 0 && (
+                                  <div className="dl-field">
+                                    <span className="dl-field-label">Hover physics</span>
+                                    <div className="dl-choice-grid" data-cols="4" role="group" aria-label="Hover physics">
+                                      {(
+                                        [
+                                          { id: "lift", label: "Lift" },
+                                          { id: "scale", label: "Pop" },
+                                          { id: "glow", label: "Glow" },
+                                          { id: "magnetic", label: "Magnet" },
+                                        ] as const
+                                      ).map((hx) => (
+                                        <button
+                                          key={hx.id}
+                                          type="button"
+                                          aria-pressed={selHoverEffect === hx.id}
+                                          onClick={() => setSelStyle({ buttonHoverEffect: hx.id })}
+                                          className="dl-choice"
+                                        >
+                                          {hx.label}
+                                        </button>
+                                      ))}
+                                    </div>
+                                  </div>
+                                )}
+                                {selSocialStyle !== "minimal" && selSocialFinish === "themed" ? (
+                                  <WidgetToggle
+                                    label="Inherit card glow"
+                                    checked={selectedItem.style?.glow !== false}
+                                    onChange={(glow) => setSelStyle({ glow })}
+                                  />
+                                ) : (
+                                  renderGlowControls()
+                                )}
+                              </div>
+                            </section>
+                          </>
+                        );
+                      })()}
+
+                      {/* BOX BACKDROP (non-avatar elements) */}
+                      {selectionBase !== "avatar" && (
+                        <section className="dl-card" data-sidebar-group data-sidebar-category="appearance">
+                          <details className="dl-fold">
+                            <summary>Box backdrop</summary>
+                            <div className="space-y-3">
+                              <ColorRow
+                                label="Box color"
+                                value={selectedItem.style?.bgColor || "#0b0b0f"}
+                                onChange={(hex) =>
+                                  updateInspectorItem(inspectorSelection, (cur) => ({
+                                    ...cur,
+                                    style: {
+                                      ...(cur.style ?? {}),
+                                      bgColor: hex,
+                                      bgOpacity: cur.style?.bgOpacity ?? 0.45,
+                                    },
+                                  }))
+                                }
+                              />
+                              <MiniSlider
+                                label="Background opacity"
+                                value={Math.round((selectedItem.style?.bgOpacity ?? 0) * 100)}
+                                min={0}
+                                max={100}
+                                display={`${Math.round((selectedItem.style?.bgOpacity ?? 0) * 100)}%`}
+                                onChange={(v) =>
+                                  updateInspectorItem(inspectorSelection, (cur) => ({
+                                    ...cur,
+                                    style: { ...(cur.style ?? {}), bgOpacity: v / 100 },
+                                  }))
+                                }
+                              />
+                              <MiniSlider
+                                label="Border opacity"
+                                value={Math.round((selectedItem.style?.borderOpacity ?? 0) * 100)}
+                                min={0}
+                                max={100}
+                                display={`${Math.round((selectedItem.style?.borderOpacity ?? 0) * 100)}%`}
+                                onChange={(v) =>
+                                  updateInspectorItem(inspectorSelection, (cur) => ({
+                                    ...cur,
+                                    style: { ...(cur.style ?? {}), borderOpacity: v / 100 },
+                                  }))
+                                }
+                              />
+                              <MiniSlider
+                                label="Corner radius"
+                                value={selectedItem.style?.radius ?? 12}
+                                min={0}
+                                max={40}
+                                display={`${selectedItem.style?.radius ?? 12}px`}
+                                onChange={(v) =>
+                                  updateInspectorItem(inspectorSelection, (cur) => ({
+                                    ...cur,
+                                    style: { ...(cur.style ?? {}), radius: v },
+                                  }))
+                                }
+                              />
+                            </div>
+                          </details>
+                        </section>
+                      )}
+
+                      {/* POSITION & VISIBILITY */}
+                      <section className="dl-card" data-sidebar-group data-sidebar-category="info">
+                        <h3 className="dl-card-title">Position &amp; visibility</h3>
+                        <div className="space-y-2">
+                          <div className="grid grid-cols-2 gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const step = snapEnabled ? 4 : 2;
+                                updateInspectorItem(inspectorSelection, (cur) => ({
+                                  ...cur,
+                                  y: clamp(cur.y - step, nudgeMin, nudgeMax),
+                                }));
+                              }}
+                              className="dl-action-btn"
+                              title="Move up"
+                            >
+                              <ArrowUp className="h-3.5 w-3.5" />
+                              <span>Nudge up</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const step = snapEnabled ? 4 : 2;
+                                updateInspectorItem(inspectorSelection, (cur) => ({
+                                  ...cur,
+                                  y: clamp(cur.y + step, nudgeMin, nudgeMax),
+                                }));
+                              }}
+                              className="dl-action-btn"
+                              title="Move down"
+                            >
+                              <ArrowDown className="h-3.5 w-3.5" />
+                              <span>Nudge down</span>
+                            </button>
+                          </div>
+                          {usingPresetInspector && (selectedItem.x !== 0 || selectedItem.y !== 0) && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                updateInspectorItem(inspectorSelection, (cur) => ({
+                                  ...cur,
+                                  x: 0,
+                                  y: 0,
+                                }))
+                              }
+                              className="dl-action-btn"
+                            >
+                              <RotateCcw className="h-3.5 w-3.5" />
+                              <span>Reset position</span>
+                            </button>
+                          )}
+                          {selectionBase !== "avatar" &&
+                            !(selectionBase === "name" && !selectionKeyInfo?.variantId) && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (usingPresetInspector) {
+                                    hidePresetElement(inspectorSelection);
+                                  } else {
+                                    updateInspectorItem(
+                                      inspectorSelection,
+                                      (cur) => ({ ...cur, hidden: true }),
+                                      false
+                                    );
+                                    setSelectedIds([]);
+                                    setGearOpen(false);
+                                  }
+                                }}
+                                className="dl-action-btn dl-action-btn-danger"
+                              >
+                                <EyeOff className="h-3.5 w-3.5" />
+                                <span>Hide element</span>
                               </button>
                             )}
-                          </div>
-                        )}
-
-                        {!usingPresetInspector && selectionBase === "link" && !selectionKeyInfo?.variantId && (
-                          <button
-                            type="button"
-                            onClick={() => reattachLinkToGroup(inspectorSelection.slice(5))}
-                            className="dl-glass-btn w-full flex items-center justify-center gap-1.5 py-1.5 rounded-lg text-xs text-white transition cursor-pointer"
-                          >
-                            <Group className="w-3.5 h-3.5" />
-                            <span>Move into group</span>
-                          </button>
-                        )}
-                      </div>
-                    )}
-
-                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/[0.08]">
-                      <div className="flex items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const step = snapEnabled ? 4 : 2;
-                            updateInspectorItem(inspectorSelection, (cur) => ({
-                              ...cur,
-                              y: clamp(cur.y - step, -20, canvas.cardH - 20),
-                            }));
-                          }}
-                          className="dl-glass-btn p-1.5 rounded-lg text-zinc-300 hover:text-white cursor-pointer"
-                          title="Move up"
-                        >
-                          <ArrowUp className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const step = snapEnabled ? 4 : 2;
-                            updateInspectorItem(inspectorSelection, (cur) => ({
-                              ...cur,
-                              y: clamp(cur.y + step, -20, canvas.cardH - 20),
-                            }));
-                          }}
-                          className="dl-glass-btn p-1.5 rounded-lg text-zinc-300 hover:text-white cursor-pointer"
-                          title="Move down"
-                        >
-                          <ArrowDown className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                      {selectionBase !== "avatar" &&
-                        !(selectionBase === "name" && !selectionKeyInfo?.variantId) && <button
-                        type="button"
-                        onClick={() => {
-                          if (usingPresetInspector) {
-                            hidePresetElement(inspectorSelection);
-                          } else {
-                            updateInspectorItem(inspectorSelection, (cur) => ({ ...cur, hidden: true }), false);
-                            setSelectedIds([]);
-                            setGearOpen(false);
-                          }
-                        }}
-                        className="dl-glass-btn inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-zinc-300 hover:text-red-300 hover:border-red-400/40 text-[11px] transition cursor-pointer"
-                      >
-                        <EyeOff className="w-3 h-3" />
-                        <span>Hide</span>
-                      </button>}
+                        </div>
+                      </section>
                     </div>
-                  </div>
-                )}
+                  );
+                })()}
               </div>
             ) : null;
 
@@ -7539,20 +8992,17 @@ export function CustomCanvasStudio({
   const namedCardInspector = showingNamedDesign && presetInspectorOpen && presetSelection === "card" ? (
     <div className="dl-inspector-body">
       <PresetAppearanceControls appearance={appearance} patch={patch} />
-      {activeDesign !== "lyrics-card" && (
-        <section className="dl-card" data-sidebar-group data-sidebar-category="appearance">
-          <h3 className="dl-card-title">Layout</h3>
-          <WidgetDesignSelect
-            label="Content alignment"
-            value={appearance.contentAlign ?? "auto"}
-            options={[{ value: "auto", label: "Default" }, { value: "left", label: "Left" }, { value: "center", label: "Center" }, { value: "right", label: "Right" }]}
-            onChange={(value) => patch((p) => ({ ...p, appearance: { ...p.appearance, contentAlign: value as ProfileConfig["appearance"]["contentAlign"] } }))}
-          />
-        </section>
-      )}
-      <CardPaletteControls appearance={appearance} patch={patch} />
+      <CardPaletteControls appearance={appearance} patch={patch} showThemePresets={canEditOwnerExtras} />
       <CardInteractionControls appearance={appearance} patch={patch} />
       <CardMediaControls config={config} patch={patch} apiBase={apiBase} onUploaded={onUploaded} />
+      <CardExtrasControls
+        config={config}
+        patch={patch}
+        discordVerified={discordVerified}
+        discordUsername={discordUsername}
+        discordInGuild={discordInGuild}
+        onConnectDiscord={onConnectDiscord}
+      />
       {activeDesign === "lyrics-card" && lyricsSettings}
       <PresetCardDetails config={config} patch={patch} apiBase={apiBase} onUploaded={onUploaded} isOwner={isOwner} />
     </div>
@@ -7728,7 +9178,7 @@ export function CustomCanvasStudio({
             </div>
           ) : (<>
         {elementsDrawerOpen && (
-          <aside className="absolute inset-y-0 left-0 w-60 sm:relative shrink-0 border-r border-white/[0.08] bg-[#151515] p-3.5 flex flex-col gap-3 z-20 overflow-y-auto">
+          <aside className="absolute inset-y-0 left-0 w-60 sm:relative shrink-0 border-r border-white/[0.11] bg-black/88 backdrop-blur-2xl p-3.5 flex flex-col gap-3 z-20 overflow-y-auto">
             <div className="flex items-center justify-between">
               <span className="text-xs font-medium text-white">Configured elements</span>
               <button
@@ -7824,6 +9274,7 @@ export function CustomCanvasStudio({
         >
           <div
             ref={stageElRef}
+            data-no-i18n="true"
             data-dl-no-container-shadows={appearance.hideContainerShadows || undefined}
             data-dl-hide-cursor={hidesNativeCursor(appearance) || undefined}
             style={{
@@ -8492,7 +9943,14 @@ export function CustomCanvasStudio({
               key={sidebarContextKey}
               className="absolute inset-0 flex min-h-0 flex-col"
             >
-            <SidebarTabs title={sidebarTitle} resetKey={sidebarContextKey}>
+            <SidebarTabs
+              title={sidebarTitle}
+              resetKey={sidebarContextKey}
+              onClose={() => {
+                setBackgroundSelected(false);
+                clearShareViewsSelection();
+              }}
+            >
             {backgroundSelected ? (
               <div className="dl-inspector-body">
                 <section className="dl-card" data-sidebar-group data-sidebar-category="appearance">

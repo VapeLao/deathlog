@@ -258,8 +258,189 @@ export function ShareButtonControls({
     onChange({ bgMode: mode });
   };
 
+  if (variant === "inspector") {
+    return (
+      <>
+        <section className="dl-card" data-sidebar-group data-sidebar-category="info">
+          <h3 className="dl-card-title">Share Button</h3>
+          <div className="space-y-3">
+            {showToggle && (
+              <ToggleRow
+                compact
+                label={toggleLabel}
+                checked={value.show}
+                onChange={(v) => onChange({ show: v })}
+              />
+            )}
+            <ColorField
+              compact
+              label="Icon color"
+              value={value.iconColor}
+              onChange={(v) => onChange({ iconColor: v })}
+            />
+            <SliderRow
+              compact
+              label="Icon size"
+              value={value.iconSize}
+              min={10}
+              max={20}
+              step={1}
+              display={`${value.iconSize}px`}
+              onChange={(v) => onChange({ iconSize: v })}
+            />
+          </div>
+        </section>
+
+        <section className="dl-card" data-sidebar-group data-sidebar-category="appearance">
+          <h3 className="dl-card-title">Surface &amp; Border</h3>
+          <div className="space-y-3">
+            <div className="dl-field">
+              <span className="dl-field-label">Background</span>
+              <div className="dl-choice-grid" role="group" aria-label="Share button background">
+                {SHARE_BG_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    aria-pressed={value.bgMode === opt.id}
+                    onClick={() => selectBgMode(opt.id)}
+                    className="dl-choice"
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+              <p className="text-[11px] leading-snug text-zinc-500">
+                {compactHint ?? SHARE_BG_HINTS[value.bgMode]}
+              </p>
+            </div>
+
+            {value.bgMode === "glass" && (
+              <ToggleRow
+                compact
+                label="Show border"
+                checked={value.border}
+                onChange={(v) => onChange({ border: v })}
+              />
+            )}
+
+            {value.bgMode === "custom" && (
+              <div className="dl-well">
+                <ColorField
+                  compact
+                  label="Background color"
+                  value={value.bgColor}
+                  onChange={(v) => onChange({ bgColor: v })}
+                />
+                <SliderRow
+                  compact
+                  label="Opacity"
+                  value={value.bgOpacity}
+                  min={0}
+                  max={100}
+                  step={1}
+                  display={`${value.bgOpacity}%`}
+                  onChange={(v) => onChange({ bgOpacity: v })}
+                />
+                <SliderRow
+                  compact
+                  label="Backdrop blur"
+                  value={value.bgBlur}
+                  min={0}
+                  max={40}
+                  step={1}
+                  display={`${value.bgBlur}px`}
+                  onChange={(v) => onChange({ bgBlur: v })}
+                />
+                <SliderRow
+                  compact
+                  label="Corner radius"
+                  value={value.radius}
+                  min={0}
+                  max={36}
+                  step={1}
+                  display={`${value.radius}px`}
+                  onChange={(v) => onChange({ radius: v })}
+                />
+                <div className="dl-field">
+                  <span className="dl-field-label">Border style</span>
+                  <div className="dl-choice-grid" role="group" aria-label="Border style">
+                    {SHARE_BORDER_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        aria-pressed={value.borderStyle === opt.id}
+                        data-span={opt.id === "none" ? "2" : undefined}
+                        onClick={() => onChange({ borderStyle: opt.id })}
+                        className="dl-choice"
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                {value.borderStyle === "subtle" && (
+                  <SliderRow
+                    compact
+                    label="Border opacity"
+                    value={value.borderOpacity}
+                    min={0}
+                    max={50}
+                    step={1}
+                    display={`${value.borderOpacity}%`}
+                    onChange={(v) => onChange({ borderOpacity: v })}
+                  />
+                )}
+                <ToggleRow
+                  compact
+                  label="Ambient glow"
+                  checked={value.glow}
+                  onChange={(v) => onChange({ glow: v })}
+                />
+              </div>
+            )}
+          </div>
+        </section>
+
+        {showPosition && (
+          <section className="dl-card" data-sidebar-group data-sidebar-category="appearance">
+            <h3 className="dl-card-title">Position</h3>
+            <div className="space-y-3">
+              <div className="dl-field">
+                <span className="dl-field-label">Corner</span>
+                <div className="dl-choice-grid" role="group" aria-label="Share button position">
+                  {SHARE_POSITION_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      aria-pressed={value.position === opt.id}
+                      onClick={() => onChange({ position: opt.id })}
+                      className="dl-choice"
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <SliderRow
+                compact
+                label="Edge distance"
+                value={value.offset}
+                min={4}
+                max={32}
+                step={1}
+                display={`${value.offset}px`}
+                onChange={(v) => onChange({ offset: v })}
+              />
+            </div>
+          </section>
+        )}
+        {children}
+      </>
+    );
+  }
+
   return (
-    <div className={variant === "panel" ? "flex flex-col gap-3" : "flex flex-col gap-2.5"}>
+    <div className="flex flex-col gap-3">
       {showToggle && (
         <ToggleRow
           compact
@@ -396,7 +577,7 @@ export function ShareButtonControls({
           </div>
         )}
 
-        <div className={variant === "panel" ? "grid grid-cols-1 @xs:grid-cols-2 gap-3 items-center" : "flex flex-col gap-3"}>
+        <div className="grid grid-cols-1 @xs:grid-cols-2 gap-3 items-center">
           <ColorField
             compact
             label="Icon color"
@@ -441,8 +622,128 @@ export function ViewCounterControls({
   ownerSummary?: React.ReactNode;
   children?: React.ReactNode;
 }) {
+  if (variant === "inspector") {
+    return (
+      <>
+        <section className="dl-card" data-sidebar-group data-sidebar-category="info">
+          <h3 className="dl-card-title">Display</h3>
+          <div className="space-y-3">
+            {showToggle && (
+              <ToggleRow
+                compact
+                label={toggleLabel}
+                checked={value.show}
+                onChange={(v) => onChange({ show: v })}
+              />
+            )}
+            <label className="dl-field">
+              <span className="dl-field-label">Custom label</span>
+              <input
+                maxLength={24}
+                value={value.label}
+                onChange={(e) => onChange({ label: e.target.value })}
+                placeholder="views (or leave empty)"
+                className="dl-glass-btn w-full text-white outline-none placeholder:text-zinc-500"
+              />
+            </label>
+            <ToggleRow
+              compact
+              label="Show eye icon"
+              checked={value.showIcon}
+              onChange={(v) => onChange({ showIcon: v })}
+            />
+            <ToggleRow
+              compact
+              label="Compact format (1.2K)"
+              checked={value.compact}
+              onChange={(v) => onChange({ compact: v })}
+            />
+          </div>
+        </section>
+
+        <section className="dl-card" data-sidebar-group data-sidebar-category="appearance">
+          <h3 className="dl-card-title">Style &amp; Layout</h3>
+          <div className="space-y-3">
+            <div className="dl-field">
+              <span className="dl-field-label">Button style</span>
+              <div className="dl-choice-grid" data-cols="4" role="group" aria-label="View counter style">
+                {VIEW_STYLE_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    aria-pressed={value.style === opt.id}
+                    onClick={() => onChange({ style: opt.id })}
+                    className="dl-choice"
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {showPosition && (
+              <div className="dl-field">
+                <span className="dl-field-label">Position</span>
+                <div className="dl-choice-grid" data-cols="3" role="group" aria-label="View counter position">
+                  {VIEW_POSITION_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      aria-pressed={value.position === opt.id}
+                      onClick={() => onChange({ position: opt.id })}
+                      className="dl-choice"
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        </section>
+
+        {isOwner && (
+          <section className="dl-card" data-sidebar-group data-sidebar-category="info">
+            <h3 className="dl-card-title">Owner Tracking</h3>
+            <div className="space-y-3">
+              {ownerSummary}
+              <label className="dl-field">
+                <span className="dl-field-label">Base views</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={10000000}
+                  value={value.baseViews ?? 0}
+                  onChange={(e) =>
+                    onChange({ baseViews: Math.max(0, Number(e.target.value) || 0) })
+                  }
+                  className="dl-glass-btn w-full font-mono text-white outline-none"
+                />
+              </label>
+              <div className="dl-field">
+                <span className="dl-field-label">IP counting rule</span>
+                <StudioSelect
+                  value={value.viewCountMode ?? "per-ip"}
+                  onChange={(val) =>
+                    onChange({ viewCountMode: val as "per-ip" | "per-ip-daily" })
+                  }
+                  className="dl-select-trigger"
+                  options={[
+                    { value: "per-ip", label: "1 view per unique IP (all-time)" },
+                    { value: "per-ip-daily", label: "1 view per IP per day" },
+                  ]}
+                />
+              </div>
+            </div>
+          </section>
+        )}
+        {children}
+      </>
+    );
+  }
+
   return (
-    <div className={variant === "panel" ? "flex flex-col gap-3" : "flex flex-col gap-2.5"}>
+    <div className="flex flex-col gap-3">
       {showToggle && (
         <ToggleRow
           compact

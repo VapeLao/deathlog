@@ -1,8 +1,9 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
+  Camera,
   Check,
   CheckCircle2,
   Eye,
@@ -25,11 +26,13 @@ import {
   ShieldCheck,
   Trash2,
   Unlink,
+  Upload,
   UserRound,
 } from "lucide-react";
 import type { MediaAsset } from "@/lib/types";
 import type { MemberSessionSummary } from "@/lib/member-store";
 import { SocialPlatformIcon } from "@/components/icons/BrandIcons";
+import { uploadStudioFile } from "@/components/admin/FileUploadSlot";
 import { StudioColorPicker } from "@/components/studio/StudioColorPicker";
 import { ToggleRow } from "@/components/studio/StudioControls";
 import { DISCORD_INVITE_URL } from "@/components/help/HelpCenterView";
@@ -53,8 +56,13 @@ type ConnectionUiState =
 
 interface Props {
   profileSlug: string;
+  onUsernameChange?: (value: string) => void;
   displayName?: string;
   onDisplayNameChange: (value: string) => void;
+  avatarUrl?: string;
+  onAvatarChange?: (url: string) => void;
+  apiBase?: string;
+  onUploaded?: (asset: MediaAsset) => void;
   uid: number;
   initialEmail: string;
   oauthProvider: string;
@@ -118,8 +126,13 @@ const ICON_ACCENT_THEMES = [
 
 export function MemberSettingsPanel({
   profileSlug,
+  onUsernameChange,
   displayName,
   onDisplayNameChange,
+  avatarUrl,
+  onAvatarChange,
+  apiBase = "/studio/api",
+  onUploaded,
   uid,
   initialEmail,
   oauthProvider,
@@ -139,6 +152,44 @@ export function MemberSettingsPanel({
   onNotify,
 }: Props) {
   const { lang, setLang, t } = useStudioLang();
+
+  const avatarInputRef = useRef<HTMLInputElement | null>(null);
+  const [uploadingAvatar, setUploadingAvatar] = useState(false);
+  const [avatarUploadPct, setAvatarUploadPct] = useState<number | null>(null);
+  const [avatarDragOver, setAvatarDragOver] = useState(false);
+  const [avatarBroken, setAvatarBroken] = useState(false);
+
+  useEffect(() => {
+    setAvatarBroken(false);
+  }, [avatarUrl]);
+
+  const handleAvatarFile = async (file: File) => {
+    if (!onAvatarChange) return;
+    if (!file.type.startsWith("image/")) {
+      onNotify("Please choose an image file (PNG, JPG, WEBP, GIF)", "err");
+      return;
+    }
+    setUploadingAvatar(true);
+    setAvatarUploadPct(null);
+    try {
+      const result = await uploadStudioFile({
+        file,
+        category: "avatar",
+        apiBase,
+        onProgress: setAvatarUploadPct,
+      });
+      if (result.error || !result.asset) {
+        onNotify(result.error || "Could not upload profile picture", "err");
+        return;
+      }
+      onAvatarChange(result.asset.url);
+      onUploaded?.(result.asset);
+      onNotify("Profile photo updated");
+    } finally {
+      setUploadingAvatar(false);
+      setAvatarUploadPct(null);
+    }
+  };
 
   const [connState, setConnState] = useState<ConnectionUiState>(
     discordVerified ? "connected" : "not_connected"
@@ -501,64 +552,183 @@ export function MemberSettingsPanel({
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-stretch">
-        {/* 0. Auto save */}
-        <section className="dl-studio-card md:col-span-12 min-w-0 p-4 flex flex-col gap-3 overflow-hidden">
+        {/* ROW 1 · BENTO HERO: Profile Photo (4) + General Information (8) */}
+        <section
+          className={`dl-studio-card md:col-span-5 lg:col-span-4 min-w-0 h-full p-5 flex flex-col justify-between gap-4 overflow-hidden transition-colors ${
+            avatarDragOver ? "!border-white/40 bg-white/[0.04]" : ""
+          }`}
+          onDragOver={(e) => {
+            if (!onAvatarChange) return;
+            e.preventDefault();
+            setAvatarDragOver(true);
+          }}
+          onDragLeave={() => setAvatarDragOver(false)}
+          onDrop={(e) => {
+            if (!onAvatarChange) return;
+            e.preventDefault();
+            setAvatarDragOver(false);
+            const f = e.dataTransfer.files?.[0];
+            if (f) void handleAvatarFile(f);
+          }}
+        >
           <div className="flex items-center gap-2 min-w-0">
-            <Save className="w-4 h-4 text-zinc-500 shrink-0" strokeWidth={1.5} />
-            <h2 className="text-[13px] font-semibold text-white truncate">Auto save</h2>
+            <Camera className="w-4 h-4 text-zinc-500 shrink-0" strokeWidth={1.6} />
+            <h2 className="text-[13px] font-semibold text-white truncate">Profile Photo</h2>
           </div>
-          <div className="dl-studio-subcard flex flex-wrap items-center justify-between gap-3 rounded-xl px-3.5 py-3">
-            <div className="min-w-0 flex-1 basis-64">
-              <div className="text-xs font-semibold text-white">Save changes automatically</div>
-              <p className="text-[11px] text-zinc-400 leading-relaxed mt-0.5">
-                Saves every edit and publishes it live to your profile after a short pause.
-                The Save button and unsaved notices in the studio stay hidden. Turn this off to
-                keep edits in draft until you hit Save &amp; Publish.
-              </p>
+
+          <input
+            ref={avatarInputRef}
+            type="file"
+            accept="image/*"
+            className="hidden"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) void handleAvatarFile(f);
+              e.target.value = "";
+            }}
+          />
+
+          <div className="flex flex-1 flex-col items-center justify-center gap-3.5 py-2">
+            <button
+              type="button"
+              disabled={!onAvatarChange || uploadingAvatar}
+              onClick={() => avatarInputRef.current?.click()}
+              className="group relative h-28 w-28 rounded-full overflow-hidden border border-white/15 bg-white/[0.03] flex items-center justify-center transition hover:border-white/35 focus-visible:outline-2 focus-visible:outline-white/60 cursor-pointer disabled:cursor-default"
+              aria-label="Upload profile photo"
+            >
+              {avatarUrl && !avatarBroken ? (
+                <img
+                  src={avatarUrl}
+                  alt={displayName || profileSlug || "Profile avatar"}
+                  referrerPolicy="no-referrer"
+                  onError={() => setAvatarBroken(true)}
+                  className="h-full w-full object-cover"
+                />
+              ) : (
+                <div className="flex flex-col items-center justify-center gap-1 text-zinc-400">
+                  <UserRound className="w-8 h-8 text-zinc-500" strokeWidth={1.5} />
+                  <span className="text-[10.5px] font-medium text-zinc-400">Add photo</span>
+                </div>
+              )}
+
+              <span
+                className={`absolute inset-0 flex flex-col items-center justify-center gap-1 bg-black/65 text-white transition-opacity ${
+                  uploadingAvatar ? "opacity-100" : "opacity-0 group-hover:opacity-100"
+                }`}
+              >
+                {uploadingAvatar ? (
+                  <>
+                    <Loader2 className="w-5 h-5 animate-spin" />
+                    <span className="font-mono tabular-nums text-[10px]">
+                      {avatarUploadPct != null ? `${avatarUploadPct}%` : "Uploading"}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <Upload className="w-4 h-4" />
+                    <span className="text-[10.5px] font-medium">
+                      {avatarUrl && !avatarBroken ? "Change" : "Upload"}
+                    </span>
+                  </>
+                )}
+              </span>
+            </button>
+
+            <div className="text-center min-w-0 max-w-full" data-no-i18n="true">
+              <div className="text-xs font-medium text-white truncate">
+                {displayName?.trim() || profileSlug}
+              </div>
+              <div className="font-mono text-[11px] text-zinc-500 truncate mt-0.5">
+                @{profileSlug}
+              </div>
             </div>
-            <ToggleRow
-              label=""
-              ariaLabel="Auto save"
-              checked={autoSave}
-              onChange={onAutoSaveChange}
-            />
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={!onAvatarChange || uploadingAvatar}
+              onClick={() => avatarInputRef.current?.click()}
+              className="flex-1 inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl bg-white hover:bg-zinc-200 text-xs font-semibold text-black transition disabled:opacity-50 cursor-pointer whitespace-nowrap"
+            >
+              {uploadingAvatar ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Upload className="w-3.5 h-3.5" />
+              )}
+              <span>{uploadingAvatar ? "Uploading..." : avatarUrl ? "Change Photo" : "Upload Photo"}</span>
+            </button>
+            {avatarUrl && onAvatarChange && (
+              <button
+                type="button"
+                disabled={uploadingAvatar}
+                onClick={() => {
+                  onAvatarChange("");
+                  onNotify("Profile photo removed");
+                }}
+                className="dl-studio-subcard p-2 rounded-xl text-zinc-400 hover:text-white hover:border-white/25 hover:bg-white/[0.08] transition cursor-pointer shrink-0"
+                title="Remove profile photo"
+                aria-label="Remove profile photo"
+              >
+                <Trash2 className="w-4 h-4" />
+              </button>
+            )}
           </div>
         </section>
 
-        {/* 1. General Information */}
-        <section className="dl-studio-card md:col-span-7 min-w-0 h-full p-4 flex flex-col gap-3 overflow-hidden">
+        {/* General Information */}
+        <section className="dl-studio-card md:col-span-7 lg:col-span-8 min-w-0 h-full p-5 flex flex-col gap-4 overflow-hidden">
           <div className="flex items-center gap-2 min-w-0">
             <UserRound className="w-4 h-4 text-zinc-500 shrink-0" />
             <h2 className="text-[13px] font-semibold text-white truncate">{t.generalInfo}</h2>
           </div>
-          <div className="space-y-3.5 flex-1 min-w-0">
+          <div className="space-y-3.5 flex-1 flex flex-col justify-center min-w-0">
             <div>
-              <label className="block text-[11px] text-zinc-400 mb-1.5">Username</label>
-              <div className="dl-studio-subcard flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs text-zinc-200">
+              <label htmlFor="settings-username-input" className="block text-[11.5px] text-zinc-400 mb-1.5">
+                Username
+              </label>
+              <div className="dl-studio-subcard dl-input-shell flex items-center gap-2.5 rounded-xl px-3.5 py-2.5 text-xs text-zinc-200">
                 <Pencil className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
-                <span className="font-mono flex-1 min-w-0 truncate">{profileSlug}</span>
-                <span className="font-mono text-[10px] text-zinc-500 shrink-0">UID #{uid}</span>
+                {onUsernameChange ? (
+                  <input
+                    id="settings-username-input"
+                    aria-label="Username"
+                    value={profileSlug}
+                    maxLength={32}
+                    onChange={(event) => onUsernameChange(event.target.value)}
+                    className="dl-bare-input font-mono min-w-0 flex-1 bg-transparent text-zinc-100 placeholder:text-zinc-500"
+                    placeholder="username"
+                  />
+                ) : (
+                  <span className="font-mono flex-1 min-w-0 truncate text-zinc-200">@{profileSlug}</span>
+                )}
+                <span className="font-mono text-[10.5px] text-zinc-500 shrink-0 hidden sm:inline">
+                  deathlog.lol/{profileSlug}
+                </span>
               </div>
             </div>
 
             <div>
-              <label className="block text-[11px] text-zinc-400 mb-1.5">Display Name</label>
-              <div className="dl-studio-subcard flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs text-zinc-300">
+              <label htmlFor="settings-displayname-input" className="block text-[11.5px] text-zinc-400 mb-1.5">
+                Display Name
+              </label>
+              <div className="dl-studio-subcard dl-input-shell flex items-center gap-2.5 rounded-xl px-3.5 py-2.5 text-xs text-zinc-200">
                 <Monitor className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
                 <input
+                  id="settings-displayname-input"
                   aria-label="Display Name"
                   value={displayName ?? ""}
                   maxLength={60}
                   onChange={(event) => onDisplayNameChange(event.target.value)}
-                  className="min-w-0 flex-1 bg-transparent text-zinc-200 outline-none placeholder:text-zinc-500"
+                  className="dl-bare-input min-w-0 flex-1 bg-transparent text-zinc-100 placeholder:text-zinc-500"
                   placeholder={profileSlug}
                 />
               </div>
             </div>
 
             <div>
-              <label className="block text-[11px] text-zinc-400 mb-1.5">Email</label>
-              <div className="dl-studio-subcard flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs text-zinc-200">
+              <label className="block text-[11.5px] text-zinc-400 mb-1.5">Email</label>
+              <div className="dl-studio-subcard flex items-center gap-2.5 rounded-xl px-3.5 py-2.5 text-xs text-zinc-200">
                 <Mail className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
                 <span className="flex-1 min-w-0 truncate font-mono text-[11.5px]">
                   {email
@@ -582,13 +752,96 @@ export function MemberSettingsPanel({
           </div>
         </section>
 
-        {/* 2. Language Settings (Crisp SVG Country Flags — always visible on Windows & macOS) */}
-        <section className="dl-studio-card md:col-span-5 min-w-0 h-full p-4 flex flex-col gap-3 overflow-hidden">
+        {/* ROW 2 · PREFERENCES BENTO TRIO: Auto Save (4) + Icon Accent (4) + Language (4) */}
+        <section className="dl-studio-card md:col-span-6 lg:col-span-4 min-w-0 h-full p-5 flex flex-col justify-between gap-3 overflow-hidden">
+          <div className="flex items-center justify-between gap-2 min-w-0">
+            <div className="flex items-center gap-2 min-w-0">
+              <Save className="w-4 h-4 text-zinc-500 shrink-0" strokeWidth={1.5} />
+              <h2 className="text-[13px] font-semibold text-white truncate">Auto save</h2>
+            </div>
+            <ToggleRow
+              label=""
+              ariaLabel="Auto save"
+              checked={autoSave}
+              onChange={onAutoSaveChange}
+            />
+          </div>
+          <div className="space-y-1.5 flex-1 flex flex-col justify-center">
+            <div className="text-xs font-medium text-zinc-100">
+              {autoSave ? "Publishing edits automatically" : "Manual draft mode active"}
+            </div>
+            <p className="text-[11.5px] text-zinc-400 leading-relaxed">
+              Saves every edit and publishes it live after a short pause. Turn off to keep edits in
+              draft until you click Save &amp; Publish.
+            </p>
+          </div>
+        </section>
+
+        {/* Icon Accent Color */}
+        <section className="dl-studio-card md:col-span-6 lg:col-span-4 min-w-0 h-full p-5 flex flex-col justify-between gap-3 overflow-hidden">
+          <div className="flex items-center justify-between gap-2 min-w-0">
+            <div className="flex items-center gap-2 min-w-0">
+              <Palette className="w-4 h-4 text-zinc-500 shrink-0" />
+              <h2 className="text-[13px] font-semibold text-white truncate">Icon Accent Color</h2>
+            </div>
+            <span className="font-mono tabular-nums text-[11px] text-zinc-400 shrink-0">
+              {iconHex}
+            </span>
+          </div>
+
+          <div className="flex flex-1 flex-col justify-center gap-3 min-w-0">
+            <div className="flex items-center justify-between gap-3 min-w-0">
+              <div className="inline-flex items-center gap-3 min-w-0">
+                <StudioColorPicker
+                  value={iconHex}
+                  onChange={(hex) => applyCustomIconHex(hex, true)}
+                  compact
+                  title="Custom icon accent color"
+                />
+                <div className="min-w-0">
+                  <div className="text-xs font-medium text-white">Studio Icons</div>
+                  <div className="text-[11px] text-zinc-500 truncate">Pick any custom hex</div>
+                </div>
+              </div>
+              {iconHex !== "#FFFFFF" && (
+                <button
+                  type="button"
+                  onClick={() => applyCustomIconHex("#FFFFFF")}
+                  className="dl-studio-subcard px-2.5 py-1 rounded-lg hover:border-white/25 hover:bg-white/[0.08] text-[11px] text-zinc-200 hover:text-white transition cursor-pointer shrink-0"
+                >
+                  Reset
+                </button>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {ICON_ACCENT_THEMES.map((theme) => {
+                const active = iconHex.toUpperCase() === theme.hex.toUpperCase();
+                return (
+                  <button
+                    key={theme.id}
+                    type="button"
+                    title={theme.label}
+                    aria-label={theme.label}
+                    onClick={() => applyCustomIconHex(theme.hex)}
+                    className={`w-6 h-6 rounded-full border transition cursor-pointer ${
+                      active ? "scale-110 border-white ring-2 ring-white/35" : "border-white/20 hover:scale-105"
+                    }`}
+                    style={{ backgroundColor: theme.hex }}
+                  />
+                );
+              })}
+            </div>
+          </div>
+        </section>
+
+        {/* Language Settings */}
+        <section className="dl-studio-card md:col-span-12 lg:col-span-4 min-w-0 h-full p-5 flex flex-col gap-3 overflow-hidden">
           <div className="flex items-center gap-2 min-w-0">
             <Languages className="w-4 h-4 text-zinc-500 shrink-0" />
             <h2 className="text-[13px] font-semibold text-white truncate">{t.languageSettings}</h2>
           </div>
-          <div className="grid grid-cols-1 gap-2 flex-1 auto-rows-fr">
+          <div className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-1 gap-2 flex-1">
             {STUDIO_LANGUAGES.map((l) => {
               const active = lang === l.id;
               return (
@@ -597,9 +850,15 @@ export function MemberSettingsPanel({
                   type="button"
                   onClick={() => {
                     setLang(l.id);
-                    onNotify(`Language set to ${l.label}`);
+                    onNotify(
+                      l.id === "es"
+                        ? `Idioma cambiado a ${l.label}`
+                        : l.id === "pt"
+                          ? `Idioma definido para ${l.label}`
+                          : `Language set to ${l.label}`
+                    );
                   }}
-                  className={`flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-xs font-medium transition cursor-pointer ${
+                  className={`flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs font-medium transition cursor-pointer ${
                     active
                       ? "bg-white text-black font-semibold shadow-sm"
                       : "dl-studio-subcard text-zinc-200 hover:border-white/25 hover:bg-white/[0.08] hover:text-white"
@@ -637,8 +896,8 @@ export function MemberSettingsPanel({
           </div>
         </section>
 
-        {/* 3. Official Discord OAuth2 Integration & Automatic Server Join */}
-        <section className="dl-studio-card md:col-span-7 min-w-0 h-full p-4 flex flex-col gap-3 overflow-hidden">
+        {/* ROW 3 · INTEGRATIONS BENTO PAIR: Discord (6) + Connections (6) */}
+        <section className="dl-studio-card md:col-span-6 min-w-0 h-full p-5 flex flex-col justify-between gap-3.5 overflow-hidden">
           <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
             <div className="flex items-center gap-2 min-w-0">
               <MessagesSquare className="w-4 h-4 text-zinc-500 shrink-0" />
@@ -663,71 +922,70 @@ export function MemberSettingsPanel({
           </div>
 
           {discordVerified ? (
-            <>
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-9 h-9 rounded-full overflow-hidden border border-white/[0.1] bg-[#17171C] flex items-center justify-center shrink-0">
-                    {discordAvatarUrl ? (
-                      <img
-                        src={discordAvatarUrl}
-                        alt={discordUsername || "Discord"}
-                        className="w-full h-full object-cover"
-                      />
-                    ) : (
-                      <SocialPlatformIcon platform="discord" colored className="w-4 h-4" />
-                    )}
-                  </div>
-                  <div className="min-w-0">
-                    <div className="text-xs font-semibold text-white truncate">
-                      {discordUsername ? `@${discordUsername}` : "Discord Connected"}
-                    </div>
-                    <div className="text-[11px] text-zinc-500">
-                      {discordInGuild ? "Connected · In Server" : "Connected · Not in Server"}
-                    </div>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-2 shrink-0">
-                  {!discordInGuild && (
-                    <a
-                      href={DISCORD_INVITE_URL}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-zinc-200 text-xs font-semibold text-black transition"
-                    >
-                      <span>Join Server</span>
-                    </a>
+            <div className="flex flex-1 flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-full overflow-hidden border border-white/[0.1] bg-[#17171C] flex items-center justify-center shrink-0">
+                  {discordAvatarUrl ? (
+                    <img
+                      src={discordAvatarUrl}
+                      alt={discordUsername || "Discord"}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <SocialPlatformIcon platform="discord" colored className="w-4 h-4" />
                   )}
-                  <button
-                    type="button"
-                    disabled={refreshingDiscord}
-                    onClick={handleRefreshDiscordStatus}
-                    className="dl-studio-subcard p-2 rounded-xl hover:border-white/25 hover:bg-white/[0.08] text-zinc-300 hover:text-white disabled:opacity-50 transition cursor-pointer"
-                    title="Refresh"
-                  >
-                    <RefreshCw className={`w-3.5 h-3.5 ${refreshingDiscord ? "animate-spin" : ""}`} />
-                  </button>
-                  <button
-                    type="button"
-                    disabled={disconnecting}
-                    onClick={handleDisconnectDiscord}
-                    className="dl-studio-subcard inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl hover:border-white/25 hover:bg-white/[0.08] text-xs text-zinc-200 hover:text-white disabled:opacity-50 transition cursor-pointer"
-                  >
-                    <Unlink className="w-3.5 h-3.5" />
-                    <span>{disconnecting ? "..." : "Disconnect"}</span>
-                  </button>
+                </div>
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold text-white truncate">
+                    {discordUsername ? `@${discordUsername}` : "Discord Connected"}
+                  </div>
+                  <div className="text-[11px] text-zinc-500">
+                    {discordInGuild ? "Connected · In Server" : "Connected · Not in Server"}
+                  </div>
                 </div>
               </div>
-            </>
+
+              <div className="flex items-center gap-2 shrink-0">
+                {!discordInGuild && (
+                  <a
+                    href={DISCORD_INVITE_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-zinc-200 text-xs font-semibold text-black transition whitespace-nowrap"
+                  >
+                    <span>Join Server</span>
+                  </a>
+                )}
+                <button
+                  type="button"
+                  disabled={refreshingDiscord}
+                  onClick={handleRefreshDiscordStatus}
+                  className="dl-studio-subcard p-2 rounded-xl hover:border-white/25 hover:bg-white/[0.08] text-zinc-300 hover:text-white disabled:opacity-50 transition cursor-pointer"
+                  title="Refresh"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${refreshingDiscord ? "animate-spin" : ""}`} />
+                </button>
+                <button
+                  type="button"
+                  disabled={disconnecting}
+                  onClick={handleDisconnectDiscord}
+                  className="dl-studio-subcard inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl hover:border-white/25 hover:bg-white/[0.08] text-xs text-zinc-200 hover:text-white disabled:opacity-50 transition cursor-pointer whitespace-nowrap"
+                >
+                  <Unlink className="w-3.5 h-3.5" />
+                  <span>{disconnecting ? "..." : "Disconnect"}</span>
+                </button>
+              </div>
+            </div>
           ) : (
-            <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-1 flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-3">
-                <div className="w-9 h-9 rounded-full border border-white/[0.08] bg-black/60 flex items-center justify-center shrink-0">
+                <div className="w-10 h-10 rounded-full border border-white/[0.08] bg-black/60 flex items-center justify-center shrink-0">
                   <SocialPlatformIcon platform="discord" className="w-4 h-4 text-zinc-400" />
                 </div>
                 <div>
                   <div className="text-xs font-medium text-white">Discord</div>
-                  <div className="text-[11px] text-zinc-500">Not connected</div>
+                  <div className="text-[11px] text-zinc-500">Sync live status &amp; avatar</div>
                 </div>
               </div>
 
@@ -735,7 +993,7 @@ export function MemberSettingsPanel({
                 type="button"
                 disabled={isBusy}
                 onClick={handleConnectDiscord}
-                className="inline-flex items-center gap-2 py-2 px-4 rounded-lg bg-white hover:bg-zinc-200 text-xs font-semibold text-black disabled:opacity-60 transition cursor-pointer"
+                className="inline-flex items-center gap-2 py-2 px-4 rounded-xl bg-white hover:bg-zinc-200 text-xs font-semibold text-black disabled:opacity-60 transition cursor-pointer whitespace-nowrap"
               >
                 {isBusy ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -753,114 +1011,13 @@ export function MemberSettingsPanel({
           )}
         </section>
 
-        {/* 4. Custom Icon Accent Color (Pick ANY color) */}
-        <section className="dl-studio-card md:col-span-5 min-w-0 h-full p-4 flex flex-col gap-3 overflow-hidden">
-          <div className="flex items-center gap-2 min-w-0">
-            <Palette className="w-4 h-4 text-zinc-500 shrink-0" />
-            <h2 className="text-[13px] font-semibold text-white truncate">Icon Accent Color</h2>
-          </div>
-          <div className="dl-studio-subcard flex flex-1 flex-col justify-center gap-3 rounded-xl px-3.5 py-2.5 min-w-0">
-            <div className="flex items-center justify-between gap-3 min-w-0">
-              <div className="inline-flex items-center gap-3 min-w-0">
-                <StudioColorPicker
-                  value={iconHex}
-                  onChange={(hex) => applyCustomIconHex(hex, true)}
-                  compact
-                  title="Custom icon accent color"
-                />
-                <div className="min-w-0">
-                  <div className="text-xs font-semibold text-white">Custom Accent</div>
-                  <div className="font-mono text-[10.5px] text-zinc-400">{iconHex}</div>
-                </div>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-1.5">
-              {ICON_ACCENT_THEMES.map((theme) => {
-                const active = iconHex.toUpperCase() === theme.hex.toUpperCase();
-                return (
-                  <button
-                    key={theme.id}
-                    type="button"
-                    title={theme.label}
-                    aria-label={theme.label}
-                    onClick={() => applyCustomIconHex(theme.hex)}
-                    className={`w-6 h-6 rounded-full border transition cursor-pointer ${
-                      active ? "scale-110 border-white ring-2 ring-white/35" : "border-white/20 hover:scale-105"
-                    }`}
-                    style={{ backgroundColor: theme.hex }}
-                  />
-                );
-              })}
-              {iconHex !== "#FFFFFF" && (
-                <button
-                  type="button"
-                  onClick={() => applyCustomIconHex("#FFFFFF")}
-                  className="dl-studio-subcard ml-1 px-2.5 py-1 rounded-xl hover:border-white/25 hover:bg-white/[0.08] text-[10.5px] text-zinc-200 hover:text-white transition cursor-pointer"
-                >
-                  Reset
-                </button>
-              )}
-            </div>
-          </div>
-        </section>
-
-        {/* 5. Security Settings */}
-        <section className="dl-studio-card md:col-span-5 min-w-0 h-full p-4 flex flex-col gap-3 overflow-hidden">
-          <div className="flex items-center gap-2 min-w-0">
-            <ShieldCheck className="w-4 h-4 text-zinc-500 shrink-0" />
-            <h2 className="text-[13px] font-semibold text-white truncate">{t.securitySettings}</h2>
-          </div>
-          <div>
-            <div className="text-xs font-medium text-white">Active sessions</div>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => setSessionsOpen((v) => !v)}
-            className="dl-studio-subcard w-full inline-flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl hover:border-white/25 hover:bg-white/[0.07] text-xs font-medium text-zinc-200 hover:text-white transition cursor-pointer"
-          >
-            <Shield className="w-3.5 h-3.5 text-zinc-300" />
-            <span>{sessionsOpen ? "Hide Active Sessions" : "Session Management"}</span>
-          </button>
-
-          {sessionsOpen && (
-            <div className="space-y-2 pt-1">
-              {activeSessions.map((s) => (
-                <div
-                  key={s.id}
-                  className="dl-studio-subcard rounded-xl px-3 py-2 flex items-center justify-between gap-3 text-xs"
-                >
-                  <div className="min-w-0">
-                    <div className="text-zinc-200 truncate text-[11.5px]">{s.userAgent}</div>
-                    <div className="font-mono text-[10px] text-zinc-500 mt-0.5">
-                      {new Date(s.createdAt).toLocaleString()}
-                    </div>
-                  </div>
-                  <span className="inline-flex items-center gap-1.5 font-mono text-[10px] text-zinc-400 shrink-0">
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-                    Active
-                  </span>
-                </div>
-              ))}
-              <button
-                type="button"
-                onClick={onLogoutAll}
-                className="dl-studio-subcard w-full py-2.5 rounded-xl hover:border-white/25 hover:bg-white/[0.08] text-xs font-medium text-zinc-200 hover:text-white transition cursor-pointer"
-              >
-                Sign Out All Devices
-              </button>
-            </div>
-          )}
-        </section>
-
-        {/* 6. Connections */}
-        <section className="dl-studio-card md:col-span-7 min-w-0 h-full p-4 flex flex-col gap-3 overflow-hidden">
+        {/* Connections */}
+        <section className="dl-studio-card md:col-span-6 min-w-0 h-full p-5 flex flex-col gap-3.5 overflow-hidden">
           <div className="flex items-center gap-2 min-w-0">
             <Link2 className="w-4 h-4 text-zinc-500 shrink-0" />
             <h2 className="text-[13px] font-semibold text-white truncate">{t.connections}</h2>
           </div>
-          <div className="space-y-2 flex-1 min-w-0">
+          <div className="space-y-2.5 flex-1 min-w-0">
             <div className="dl-studio-subcard flex flex-wrap items-center justify-between gap-3 rounded-xl px-3.5 py-2.5">
               <div className="flex items-center gap-2.5 min-w-0">
                 <GoogleMark className="w-4 h-4 shrink-0" />
@@ -872,21 +1029,19 @@ export function MemberSettingsPanel({
                 </div>
               </div>
               {oauthProvider === "google" || Boolean(email && /@(gmail|googlemail)\.com$/i.test(email.trim())) ? (
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <span className="px-2 py-1 rounded-md border border-emerald-500/30 bg-emerald-500/10 text-[10.5px] font-medium text-emerald-300">
-                    Connected
-                  </span>
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className="text-[11px] font-medium text-emerald-400">Connected</span>
                   <button
                     type="button"
                     onClick={() => openConnVerify("change-google")}
-                    className="dl-studio-subcard px-2.5 py-1 rounded-xl hover:border-white/25 hover:bg-white/[0.08] text-[10.5px] text-zinc-200 hover:text-white transition cursor-pointer"
+                    className="dl-studio-subcard px-2.5 py-1 rounded-lg hover:border-white/25 hover:bg-white/[0.08] text-[10.5px] text-zinc-200 hover:text-white transition cursor-pointer"
                   >
                     Change
                   </button>
                   <button
                     type="button"
                     onClick={() => openConnVerify("disconnect-google")}
-                    className="dl-studio-subcard px-2.5 py-1 rounded-xl hover:border-white/25 hover:bg-white/[0.08] text-[10.5px] text-zinc-300 hover:text-white transition cursor-pointer"
+                    className="dl-studio-subcard px-2.5 py-1 rounded-lg hover:border-white/25 hover:bg-white/[0.08] text-[10.5px] text-zinc-300 hover:text-white transition cursor-pointer"
                   >
                     Remove
                   </button>
@@ -894,7 +1049,7 @@ export function MemberSettingsPanel({
               ) : (
                 <a
                   href="/api/auth/oauth/google?next=/settings"
-                  className="dl-studio-subcard px-3 py-1 rounded-lg hover:border-white/25 hover:bg-white/[0.07] text-[11px] font-medium text-zinc-200 hover:text-white transition shrink-0"
+                  className="dl-studio-subcard px-3 py-1.5 rounded-lg hover:border-white/25 hover:bg-white/[0.07] text-[11px] font-medium text-zinc-200 hover:text-white transition shrink-0 whitespace-nowrap"
                 >
                   Connect Google
                 </a>
@@ -912,21 +1067,19 @@ export function MemberSettingsPanel({
                 </div>
               </div>
               {discordVerified ? (
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <span className="px-2 py-1 rounded-md border border-emerald-500/25 bg-emerald-500/10 text-[10.5px] font-medium text-emerald-300">
-                    Connected
-                  </span>
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className="text-[11px] font-medium text-emerald-400">Connected</span>
                   <button
                     type="button"
                     onClick={() => openConnVerify("change-discord")}
-                    className="dl-studio-subcard px-2.5 py-1 rounded-xl hover:border-white/25 hover:bg-white/[0.08] text-[10.5px] text-zinc-200 hover:text-white transition cursor-pointer"
+                    className="dl-studio-subcard px-2.5 py-1 rounded-lg hover:border-white/25 hover:bg-white/[0.08] text-[10.5px] text-zinc-200 hover:text-white transition cursor-pointer"
                   >
                     Change
                   </button>
                   <button
                     type="button"
                     onClick={() => openConnVerify("disconnect-discord")}
-                    className="dl-studio-subcard px-2.5 py-1 rounded-xl hover:border-white/25 hover:bg-white/[0.08] text-[10.5px] text-zinc-300 hover:text-white transition cursor-pointer"
+                    className="dl-studio-subcard px-2.5 py-1 rounded-lg hover:border-white/25 hover:bg-white/[0.08] text-[10.5px] text-zinc-300 hover:text-white transition cursor-pointer"
                   >
                     Remove
                   </button>
@@ -936,7 +1089,7 @@ export function MemberSettingsPanel({
                   type="button"
                   disabled={isBusy}
                   onClick={handleConnectDiscord}
-                  className="dl-studio-subcard px-3 py-1 rounded-lg hover:border-white/25 hover:bg-white/[0.07] text-[11px] font-medium text-zinc-200 hover:text-white transition cursor-pointer"
+                  className="dl-studio-subcard px-3 py-1.5 rounded-lg hover:border-white/25 hover:bg-white/[0.07] text-[11px] font-medium text-zinc-200 hover:text-white transition cursor-pointer whitespace-nowrap"
                 >
                   Connect Discord
                 </button>
@@ -945,30 +1098,35 @@ export function MemberSettingsPanel({
           </div>
         </section>
 
-        {/* 7. Media Storage */}
-        <section className="dl-studio-card md:col-span-7 min-w-0 h-full p-4 flex flex-col gap-3 overflow-hidden">
-          <div className="flex items-center gap-2 min-w-0">
-            <HardDrive className="w-4 h-4 text-zinc-500 shrink-0" />
-            <h2 className="text-[13px] font-semibold text-white truncate">{t.mediaStorage}</h2>
-          </div>
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-            <span className="inline-flex items-center gap-2 font-medium text-zinc-200">
-              <span>{assets.length} uploaded files</span>
-            </span>
-            <span className="font-mono text-[11px] text-zinc-400">
+        {/* ROW 4 · STORAGE & ACCOUNT BENTO: Media Storage (5) + Security (3) + Account Actions (4) */}
+        <section className="dl-studio-card md:col-span-12 lg:col-span-5 min-w-0 h-full p-5 flex flex-col gap-3.5 overflow-hidden">
+          <div className="flex items-center justify-between gap-2 min-w-0">
+            <div className="flex items-center gap-2 min-w-0">
+              <HardDrive className="w-4 h-4 text-zinc-500 shrink-0" />
+              <h2 className="text-[13px] font-semibold text-white truncate">{t.mediaStorage}</h2>
+            </div>
+            <span className="font-mono tabular-nums text-[11px] text-zinc-400 shrink-0">
               {usedStorageMb.toFixed(1)} / {maxStorageMb} MB ({storagePct}%)
             </span>
           </div>
 
-          <div className="h-1.5 w-full rounded-full bg-white/[0.06] overflow-hidden">
-            <div
-              className="h-full rounded-full bg-white transition-all duration-300"
-              style={{ width: `${Math.max(storagePct, usedStorageBytes > 0 ? 3 : 0)}%` }}
-            />
+          <div className="space-y-2">
+            <div className="flex items-center justify-between text-[11.5px] text-zinc-400">
+              <span>{assets.length} uploaded files</span>
+              <span className="font-mono tabular-nums">
+                {Math.max(0, maxStorageMb - usedStorageMb).toFixed(1)} MB free
+              </span>
+            </div>
+            <div className="h-1.5 w-full rounded-full bg-white/[0.06] overflow-hidden">
+              <div
+                className="h-full rounded-full bg-white transition-all duration-300"
+                style={{ width: `${Math.max(storagePct, usedStorageBytes > 0 ? 3 : 0)}%` }}
+              />
+            </div>
           </div>
 
-          {assets.length > 0 && (
-            <div className="space-y-1.5 max-h-44 overflow-y-auto pt-1">
+          {assets.length > 0 ? (
+            <div className="space-y-1.5 max-h-48 overflow-y-auto pt-0.5">
               {assets.map((a) => (
                 <div
                   key={a.id}
@@ -976,7 +1134,7 @@ export function MemberSettingsPanel({
                 >
                   <div className="min-w-0">
                     <div className="text-zinc-200 truncate">{a.filename}</div>
-                    <div className="font-mono text-[10px] text-zinc-500">
+                    <div className="font-mono tabular-nums text-[10px] text-zinc-500">
                       {a.category} · {(a.sizeBytes / 1024).toFixed(1)} KB
                     </div>
                   </div>
@@ -991,17 +1149,69 @@ export function MemberSettingsPanel({
                 </div>
               ))}
             </div>
-          )}
-
-          {assets.length === 0 && (
+          ) : (
             <div className="flex flex-1 items-center justify-center py-6 text-xs text-zinc-500">
               No files uploaded yet
             </div>
           )}
         </section>
 
-        {/* 8. Account Actions */}
-        <section className="dl-studio-card md:col-span-5 min-w-0 h-full p-4 flex flex-col gap-3 overflow-hidden">
+        {/* Security Settings */}
+        <section className="dl-studio-card md:col-span-6 lg:col-span-3 min-w-0 h-full p-5 flex flex-col gap-3.5 overflow-hidden">
+          <div className="flex items-center justify-between gap-2 min-w-0">
+            <div className="flex items-center gap-2 min-w-0">
+              <ShieldCheck className="w-4 h-4 text-zinc-500 shrink-0" />
+              <h2 className="text-[13px] font-semibold text-white truncate">{t.securitySettings}</h2>
+            </div>
+            <span className="font-mono tabular-nums text-[11px] text-zinc-500 shrink-0">
+              {activeSessions.length} active
+            </span>
+          </div>
+
+          <p className="text-[11.5px] text-zinc-400 leading-relaxed">
+            Review devices signed in to your account or sign out everywhere at once.
+          </p>
+
+          <button
+            type="button"
+            onClick={() => setSessionsOpen((v) => !v)}
+            className="dl-studio-subcard w-full inline-flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl hover:border-white/25 hover:bg-white/[0.07] text-xs font-medium text-zinc-200 hover:text-white transition cursor-pointer whitespace-nowrap"
+          >
+            <Shield className="w-3.5 h-3.5 text-zinc-300 shrink-0" />
+            <span>{sessionsOpen ? "Hide Sessions" : "Session Management"}</span>
+          </button>
+
+          {sessionsOpen && (
+            <div className="space-y-2 pt-1">
+              {activeSessions.map((s) => (
+                <div
+                  key={s.id}
+                  className="dl-studio-subcard rounded-xl px-3 py-2 flex items-center justify-between gap-2 text-xs"
+                >
+                  <div className="min-w-0">
+                    <div className="text-zinc-200 truncate text-[11px]">{s.userAgent}</div>
+                    <div className="font-mono tabular-nums text-[10px] text-zinc-500 mt-0.5">
+                      {new Date(s.createdAt).toLocaleString()}
+                    </div>
+                  </div>
+                  <span className="font-mono text-[10px] text-emerald-400 shrink-0">
+                    Active
+                  </span>
+                </div>
+              ))}
+              <button
+                type="button"
+                onClick={onLogoutAll}
+                className="dl-studio-subcard w-full py-2 rounded-xl hover:border-white/25 hover:bg-white/[0.08] text-xs font-medium text-zinc-200 hover:text-white transition cursor-pointer"
+              >
+                Sign Out All Devices
+              </button>
+            </div>
+          )}
+        </section>
+
+        {/* Account Actions */}
+        <section className="dl-studio-card md:col-span-6 lg:col-span-4 min-w-0 h-full p-5 flex flex-col gap-3.5 overflow-hidden">
           <div className="flex items-center gap-2 min-w-0">
             <Settings2 className="w-4 h-4 text-zinc-500 shrink-0" />
             <h2 className="text-[13px] font-semibold text-white truncate">{t.accountActions}</h2>

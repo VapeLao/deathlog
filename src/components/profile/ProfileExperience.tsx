@@ -1223,22 +1223,31 @@ export function ProfileExperience({
   };
 
   const renderBadges = () => {
-    const picked = presetOffsets?.badges?.style?.badgeIds;
-    const displayed = picked ? visibleBadges.filter((badge) => picked.includes(badge.id)) : visibleBadges;
-    if (displayed.length === 0) return null;
-    const showAll = appearance.badgeVisibleCount === 0;
+    const badgeStyle = presetOffsets?.badges?.style;
+    const picked = badgeStyle?.badgeIds;
+    const displayedAll = picked ? visibleBadges.filter((badge) => picked.includes(badge.id)) : visibleBadges;
+    if (displayedAll.length === 0) return null;
+
+    const originalColor = badgeStyle?.textColor === "original";
+    const badgeOverflowMode = badgeStyle?.badgeOverflow ?? appearance.badgeOverflow ?? "wrap";
+    const badgeVisibleCount = badgeStyle?.badgeVisibleCount ?? appearance.badgeVisibleCount ?? 6;
+    const showAll = badgeVisibleCount === 0;
     const isMarquee =
-      appearance.badgeOverflow === "marquee" &&
-      displayed.length > 1;
-    const visibleSlots =
-      appearance.badgeVisibleCount === 0
-        ? displayed.length
-        : Math.max(2, appearance.badgeVisibleCount ?? 6);
+      badgeOverflowMode === "marquee" &&
+      displayedAll.length > 1;
+    const visibleSlots = showAll
+      ? displayedAll.length
+      : Math.max(2, badgeVisibleCount);
+    const badgeColumns = badgeStyle?.columns ?? 0;
     const showDesc = appearance.badgeShowDescriptions ?? true;
-    const shimmerCls = appearance.badgeShimmer ? "dl-badge-shimmer" : "";
+    const badgeShimmerOn = badgeStyle?.badgeShimmer ?? appearance.badgeShimmer;
+    const shimmerCls = badgeShimmerOn ? "dl-badge-shimmer" : "";
+    const badgeGlowFilter = badgeStyle?.glow
+      ? `drop-shadow(0 0 8px ${normalizeGlowColor(badgeStyle.glowColor || appearance.accentColor)}dd)`
+      : undefined;
 
     const renderSingleBadge = (
-      b: (typeof displayed)[number],
+      b: (typeof displayedAll)[number],
       keyStr: string,
       floating = false
     ) => {
@@ -1273,16 +1282,18 @@ export function ProfileExperience({
             }}
             aria-label={b.name}
             className={`inline-flex items-center justify-center p-0.5 bg-transparent border-0 transition-transform duration-150 hover:scale-115 active:scale-95 cursor-pointer focus:outline-none ${shimmerCls}`}
-            style={{ filter: presetOffsets?.badges?.style?.glow ? `drop-shadow(0 0 8px ${normalizeGlowColor(presetOffsets.badges.style.glowColor || appearance.accentColor)}dd)` : undefined }}
+            style={{ filter: badgeGlowFilter }}
           >
             {b.iconUrl ? (
               <img
                 src={b.iconUrl}
                 alt={b.name}
                 className={`w-5 h-5 object-contain ${
-                  b.iconUrl.startsWith("/badges/")
-                    ? "grayscale brightness-125 contrast-125 drop-shadow-[0_0_8px_rgba(255,255,255,0.4)]"
-                    : ""
+                  !originalColor && b.iconUrl.startsWith("/badges/")
+                    ? "grayscale brightness-125 contrast-125"
+                    : !originalColor
+                      ? "grayscale brightness-125 contrast-125"
+                      : ""
                 } ${
                   b.id === "official-donor" && appearance.donatorAnimated !== false
                     ? "animate-pulse"
@@ -1292,8 +1303,7 @@ export function ProfileExperience({
             ) : (
               <span
                 style={{
-                  color: b.color || "#FFFFFF",
-                  filter: `drop-shadow(0 0 8px ${(b.color || "#FFFFFF")}77)`,
+                  color: originalColor ? b.color || "#FFFFFF" : "#FFFFFF",
                 }}
               >
                 <BadgeVectorIcon name={b.iconName} className="w-4 h-4" />
@@ -1338,8 +1348,8 @@ export function ProfileExperience({
     };
 
     if (isMarquee) {
-      const reps = Math.max(1, Math.ceil((showAll ? 16 : visibleSlots + 2) / displayed.length));
-      const half = Array.from({ length: reps }, () => displayed).flat();
+      const reps = Math.max(1, Math.ceil((showAll ? 16 : visibleSlots + 2) / displayedAll.length));
+      const half = Array.from({ length: reps }, () => displayedAll).flat();
       return (
         <div
           className={`overflow-hidden py-1.5 px-1.5 dl-badge-marquee-mask ${isCentered ? "mx-auto" : isRight ? "ml-auto" : ""}`}
@@ -1356,8 +1366,18 @@ export function ProfileExperience({
       );
     }
 
+    const displayed = showAll ? displayedAll : displayedAll.slice(0, visibleSlots);
     return (
-      <div className={`flex flex-wrap items-center gap-1.5 ${justifyCls}`}>
+      <div
+        className={`items-center gap-1.5 ${
+          badgeColumns > 0 ? "grid" : `flex flex-wrap ${justifyCls}`
+        }`}
+        style={
+          badgeColumns > 0
+            ? { gridTemplateColumns: `repeat(${badgeColumns}, minmax(0, 1fr))` }
+            : undefined
+        }
+      >
         {displayed.map((b) => renderSingleBadge(b, b.id))}
       </div>
     );
@@ -1618,6 +1638,11 @@ export function ProfileExperience({
     const hasTags = profile.tags.length > 0;
     if (!hasLocation && !hasClock && !hasTags) return null;
 
+    const metaStyle = presetOffsets?.meta?.style;
+    const metaTextColor =
+      metaStyle?.textColor && metaStyle.textColor !== "original"
+        ? metaStyle.textColor
+        : undefined;
     const chipStyleMode = profile.metaChipStyle ?? "glass";
     const chipCls =
       chipStyleMode === "pill"
@@ -1629,14 +1654,20 @@ export function ProfileExperience({
     return (
       <div className={`flex flex-wrap items-center gap-1.5 ${justifyCls}`}>
         {hasLocation && (
-          <span className={`inline-flex items-center gap-1.5 text-[11px] text-zinc-200 font-mono ${chipCls}`}>
-            <MapPin className="w-3 h-3 opacity-80" style={{ color: appearance.accentColor }} />
+          <span
+            className={`inline-flex items-center gap-1.5 text-[11px] text-zinc-200 font-mono ${chipCls}`}
+            style={metaTextColor ? { color: metaTextColor } : undefined}
+          >
+            <MapPin className="w-3 h-3 opacity-80" style={{ color: metaTextColor || appearance.accentColor }} />
             <span>{profile.location}</span>
           </span>
         )}
         {hasClock && (
-          <span className={`inline-flex items-center gap-1.5 text-[11px] text-zinc-200 font-mono ${chipCls}`}>
-            <Clock className="w-3 h-3 opacity-80" style={{ color: appearance.accentColor }} />
+          <span
+            className={`inline-flex items-center gap-1.5 text-[11px] text-zinc-200 font-mono ${chipCls}`}
+            style={metaTextColor ? { color: metaTextColor } : undefined}
+          >
+            <Clock className="w-3 h-3 opacity-80" style={{ color: metaTextColor || appearance.accentColor }} />
             <span>
               {localDate ? `${localDate} · ` : ""}
               {localClock}
@@ -1647,6 +1678,7 @@ export function ProfileExperience({
           <span
             key={`${tag}-${i}`}
             className={`inline-flex items-center gap-1 text-[11px] text-zinc-300 ${chipCls}`}
+            style={metaTextColor ? { color: metaTextColor } : undefined}
           >
             {tag}
           </span>
@@ -1828,15 +1860,15 @@ export function ProfileExperience({
       : displayViews.toLocaleString();
     const styleClass =
       vcStyle === "solid"
-        ? "rounded-full bg-white text-black px-3 py-1 font-semibold"
+        ? "rounded-full bg-white text-black border border-transparent px-3 py-1 font-semibold"
         : vcStyle === "minimal"
-          ? "px-1 py-0.5 text-zinc-400"
+          ? "border border-transparent px-1 py-1 text-zinc-400"
           : vcStyle === "pill"
             ? "rounded-full bg-white/[0.06] border border-white/[0.12] px-3 py-1 text-zinc-200"
             : "rounded-lg bg-white/[0.03] border border-white/[0.06] px-2.5 py-1 text-zinc-400";
     return (
       <div
-        className={`inline-flex items-center gap-1.5 font-mono text-[11px] shrink-0 ${styleClass}`}
+        className={`inline-flex items-center gap-1.5 font-mono text-[11px] leading-4 whitespace-nowrap shrink-0 ${styleClass}`}
         style={{ color: vcTextColor && vcStyle !== "solid" ? vcTextColor : undefined, textShadow: viewStyleOverride?.glow ? `0 0 10px ${normalizeGlowColor(viewStyleOverride.glowColor || appearance.accentColor)}cc, 0 0 20px ${normalizeGlowColor(viewStyleOverride.glowColor || appearance.accentColor)}88` : undefined }}
       >
         {vcShowIcon && (
@@ -3033,15 +3065,15 @@ export function ProfileExperience({
           : displayViews.toLocaleString();
         const vcClass =
           vcStyle === "solid"
-            ? "rounded-full bg-white text-black px-3 py-1 font-semibold"
+            ? "rounded-full bg-white text-black border border-transparent px-3 py-1 font-semibold"
             : vcStyle === "minimal"
-              ? "px-1 py-0.5"
+              ? "border border-transparent px-1 py-1"
               : vcStyle === "pill"
                 ? "rounded-full bg-white/[0.06] border border-white/[0.12] px-3 py-1"
                 : "rounded-lg bg-white/[0.03] border border-white/[0.06] px-2.5 py-1";
         inner = (
           <div
-            className={`inline-flex items-center gap-1.5 font-mono text-[11px] tabular-nums ${vcClass}`}
+            className={`inline-flex items-center gap-1.5 font-mono text-[11px] leading-4 whitespace-nowrap tabular-nums ${vcClass}`}
             style={{
               color: vcStyle === "solid" ? "#000000" : customColor,
               textShadow: glowOn ? `0 0 10px ${viewsGlowHex}88` : "none",
@@ -4125,9 +4157,9 @@ export function ProfileExperience({
           : displayViews.toLocaleString();
         const styleClass =
           vcStyle === "solid"
-            ? "rounded-full bg-white text-black px-3 py-1.5 font-semibold shadow-lg"
+            ? "rounded-full bg-white text-black border border-transparent px-3 py-1.5 font-semibold shadow-lg"
             : vcStyle === "minimal"
-              ? "px-1.5 py-1 text-zinc-300"
+              ? "border border-transparent px-1.5 py-1.5 text-zinc-300"
               : vcStyle === "pill"
                 ? "rounded-full bg-black/75 border border-white/15 backdrop-blur-md px-3.5 py-1.5 text-white"
                 : "dl-glass rounded-full px-3 py-1.5 text-zinc-200";
@@ -4144,7 +4176,7 @@ export function ProfileExperience({
                     !previewMode
                   ? "bottom-4 right-4"
                   : "bottom-4 right-4"
-            } z-30 inline-flex items-center gap-1.5 font-mono text-[11px] ${styleClass}`}
+            } z-30 inline-flex items-center gap-1.5 font-mono text-[11px] leading-4 whitespace-nowrap ${styleClass}`}
             style={{
               ...presetOffsetStyle("views"),
               ...vcBoxStyle,
@@ -4645,6 +4677,7 @@ export function ProfileExperience({
   if (useScaledStage) {
     return (
       <div
+        data-no-i18n="true"
         data-dl-no-container-shadows={appearance.hideContainerShadows || undefined}
         ref={(node) => { beatContainerRef.current = node; mobilePreviewViewportRef.current = node; }}
         className={`relative w-full overflow-hidden ${lockProfileInteractions ? "select-none" : ""}`}
@@ -4705,6 +4738,7 @@ export function ProfileExperience({
   return (
     <div
       ref={beatContainerRef}
+      data-no-i18n="true"
       data-dl-no-container-shadows={appearance.hideContainerShadows || undefined}
       data-preset-preview-root
       className={`relative ${

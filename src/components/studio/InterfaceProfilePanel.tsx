@@ -1157,9 +1157,9 @@ export function InterfaceProfilePanel({
                         : totalViews.toLocaleString();
                       const cls =
                         vcStyle === "solid"
-                          ? "rounded-full bg-white text-black px-2.5 py-0.5 font-semibold"
+                          ? "rounded-full bg-white text-black border border-transparent px-2.5 py-0.5 font-semibold"
                           : vcStyle === "minimal"
-                            ? "px-1 py-0.5 text-zinc-400"
+                            ? "border border-transparent px-1 py-0.5 text-zinc-400"
                             : vcStyle === "pill"
                               ? "rounded-full bg-white/[0.07] border border-white/15 px-2.5 py-0.5 text-white"
                               : "rounded-lg bg-white/[0.04] border border-white/[0.08] px-2.5 py-0.5 text-zinc-300";
@@ -1169,7 +1169,7 @@ export function InterfaceProfilePanel({
                             Live preview
                           </span>
                           <span
-                            className={`inline-flex items-center gap-1.5 font-mono text-[11px] ${cls}`}
+                            className={`inline-flex items-center gap-1.5 font-mono text-[11px] leading-4 whitespace-nowrap ${cls}`}
                           >
                             {(config.profile.viewCounterShowIcon ?? true) && (
                               <Eye className="w-3 h-3" />

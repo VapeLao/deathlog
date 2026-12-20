@@ -1,6 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { translateStudioText } from "./studio-i18n-phrases";
+
+export { translateStudioText };
 
 export type StudioLang = "en" | "es" | "pt";
 
@@ -69,8 +72,8 @@ const DICT: Record<
     badges: "Badges",
     settings: "Settings",
     customize: "Customize",
-    profileLayout: "Interface",
-    colorsGlass: "Interface",
+    profileLayout: "Custom",
+    colorsGlass: "Custom",
     backgroundFx: "Background & FX",
     musicPlayer: "Music Player",
     links: "Links",
@@ -111,8 +114,8 @@ const DICT: Record<
     badges: "Insignias",
     settings: "Configuración",
     customize: "Personalizar",
-    profileLayout: "Interface",
-    colorsGlass: "Interface",
+    profileLayout: "Personalizar",
+    colorsGlass: "Personalizar",
     backgroundFx: "Fondo y Efectos",
     musicPlayer: "Música",
     links: "Enlaces",
@@ -153,8 +156,8 @@ const DICT: Record<
     badges: "Emblemas",
     settings: "Configurações",
     customize: "Personalizar",
-    profileLayout: "Interface",
-    colorsGlass: "Interface",
+    profileLayout: "Personalizar",
+    colorsGlass: "Personalizar",
     backgroundFx: "Fundo e Efeitos",
     musicPlayer: "Música",
     links: "Links",
@@ -193,6 +196,9 @@ export function setStudioLang(lang: StudioLang) {
   } catch {
     // ignore storage quota errors
   }
+  if (typeof document !== "undefined") {
+    document.documentElement.lang = lang === "pt" ? "pt-BR" : lang;
+  }
   window.dispatchEvent(new CustomEvent(LANG_EVENT, { detail: lang }));
 }
 
@@ -204,6 +210,7 @@ export function useStudioLang() {
       const saved = window.localStorage.getItem(LANG_KEY);
       if (saved === "en" || saved === "es" || saved === "pt") {
         setLangState(saved);
+        document.documentElement.lang = saved === "pt" ? "pt-BR" : saved;
       }
     } catch {
       // ignore
@@ -212,6 +219,7 @@ export function useStudioLang() {
       const next = (e as CustomEvent<StudioLang>).detail;
       if (next === "en" || next === "es" || next === "pt") {
         setLangState(next);
+        document.documentElement.lang = next === "pt" ? "pt-BR" : next;
       }
     };
     window.addEventListener(LANG_EVENT, handler);
@@ -225,5 +233,6 @@ export function useStudioLang() {
       setStudioLang(next);
     },
     t: DICT[lang],
+    tr: (text: string) => translateStudioText(lang, text),
   };
 }

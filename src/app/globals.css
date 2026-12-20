@@ -1095,6 +1095,35 @@ a.dl-studio-subcard:active {
   outline: none;
 }
 
+/* Inline inputs that live inside a styled outer shell (.dl-input-shell / .dl-studio-subcard)
+   must stay completely borderless and transparent so they never draw a double textbox frame. */
+[data-studio-theme="crimson"] [data-elevated-cards="true"] input.dl-bare-input,
+[data-studio-theme="crimson"] [data-elevated-cards="true"] input.dl-bare-input:hover,
+[data-studio-theme="crimson"] [data-elevated-cards="true"] input.dl-bare-input:focus,
+.dl-bare-input,
+.dl-bare-input:hover,
+.dl-bare-input:focus {
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  border-radius: 0 !important;
+  padding: 0 !important;
+  outline: none !important;
+}
+
+.dl-input-shell {
+  transition: border-color 160ms ease, background-color 160ms ease, box-shadow 160ms ease;
+}
+
+.dl-input-shell:hover {
+  border-color: rgba(255, 255, 255, 0.18);
+}
+
+.dl-input-shell:focus-within {
+  border-color: rgba(255, 255, 255, 0.34);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+
 .dl-tooltip-obsidian {
   background: linear-gradient(180deg, rgba(16, 16, 20, 0.96) 0%, rgba(7, 7, 10, 0.98) 100%);
   backdrop-filter: blur(24px) saturate(140%);
@@ -1635,16 +1664,16 @@ a.dl-studio-subcard:active {
    ========================================================================== */
 
 .dl-custom-inspector.dl-custom-sidebar {
-  --dl-insp-bg: #070708;
+  --dl-insp-bg: #000000;
   --dl-insp-ink: #f4f4f5;
-  --dl-insp-ink-strong: #fafafa;
+  --dl-insp-ink-strong: #ffffff;
   --dl-insp-ink-soft: #d4d4d8;
   --dl-insp-ink-muted: #a1a1aa;
   --dl-insp-ink-dim: #71717a;
   --dl-insp-ink-inverse: #09090b;
-  --dl-insp-hairline: rgba(255, 255, 255, 0.07);
-  --dl-insp-border: rgba(255, 255, 255, 0.09);
-  --dl-insp-surface: rgba(255, 255, 255, 0.035);
+  --dl-insp-hairline: rgba(255, 255, 255, 0.09);
+  --dl-insp-border: rgba(255, 255, 255, 0.11);
+  --dl-insp-surface: rgba(255, 255, 255, 0.03);
   --dl-insp-focus: rgba(255, 255, 255, 0.5);
   --dl-insp-ease: cubic-bezier(0.22, 1, 0.36, 1);
   color-scheme: dark;
@@ -1657,13 +1686,34 @@ a.dl-studio-subcard:active {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  background: linear-gradient(180deg, #0b0b0d 0%, var(--dl-insp-bg) 180px) var(--dl-insp-bg);
+  background: var(--dl-studio-card-finish), rgba(0, 0, 0, 0.88);
   border: 0;
-  border-left: 1px solid rgba(255, 255, 255, 0.08);
+  border-left: 1px solid var(--dl-studio-card-border);
   border-radius: 0;
-  box-shadow: none;
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
+  box-shadow:
+    inset 1px 0 0 rgba(255, 255, 255, 0.07),
+    inset 0 1px 0 rgba(255, 255, 255, 0.1),
+    -24px 0 64px -20px rgba(0, 0, 0, 0.92);
+  backdrop-filter: blur(28px) saturate(130%);
+  -webkit-backdrop-filter: blur(28px) saturate(130%);
+}
+
+.dl-custom-inspector.dl-custom-sidebar::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 16px;
+  right: 16px;
+  z-index: 36;
+  height: 1px;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.24) 50%,
+    transparent 100%
+  );
+  opacity: 0.65;
 }
 
 .dl-custom-inspector.dl-custom-sidebar::after {
@@ -1675,7 +1725,7 @@ a.dl-studio-subcard:active {
   z-index: 35;
   height: 22px;
   pointer-events: none;
-  background: linear-gradient(to top, var(--dl-insp-bg) 0%, rgba(7, 7, 8, 0) 100%);
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.96) 0%, rgba(0, 0, 0, 0) 100%);
 }
 
 /* The shell clips overflow, so keep the handle inside the left edge and above
@@ -1701,11 +1751,11 @@ a.dl-studio-subcard:active {
   display: flex;
   flex-direction: column;
   padding: 10px 12px;
-  background: #0a0a0c;
-  border-bottom: 1px solid var(--dl-insp-hairline);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.036) 0%, rgba(255, 255, 255, 0.008) 100%);
+  border-bottom: 1px solid var(--dl-studio-control-border);
   box-shadow:
-    0 1px 0 rgba(255, 255, 255, 0.02),
-    0 12px 20px -18px rgba(0, 0, 0, 0.95);
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 12px 24px -18px rgba(0, 0, 0, 0.95);
 }
 
 .dl-custom-inspector.dl-custom-sidebar .dl-inspector-titlebar {
@@ -1749,6 +1799,26 @@ a.dl-studio-subcard:active {
   color: var(--dl-insp-ink-strong);
 }
 
+.dl-custom-inspector.dl-custom-sidebar .dl-inspector-close {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--dl-insp-ink-muted);
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.dl-custom-inspector.dl-custom-sidebar .dl-inspector-close:hover {
+  background: rgba(255, 255, 255, 0.07);
+  border-color: rgba(255, 255, 255, 0.1);
+  color: #fff;
+}
+
 .dl-custom-inspector.dl-custom-sidebar .dl-inspector-tabs {
   display: grid;
   grid-auto-flow: column;
@@ -1756,9 +1826,10 @@ a.dl-studio-subcard:active {
   gap: 2px;
   min-width: 0;
   padding: 3px;
-  border-radius: 10px;
-  background: rgba(255, 255, 255, 0.045);
-  border: 1px solid rgba(255, 255, 255, 0.06);
+  border-radius: 11px;
+  background: var(--dl-studio-control-finish), rgba(0, 0, 0, 0.35);
+  border: 1px solid var(--dl-studio-control-border);
+  box-shadow: var(--dl-studio-control-shadow);
 }
 
 .dl-custom-inspector.dl-custom-sidebar .dl-inspector-tab {
@@ -1854,15 +1925,22 @@ a.dl-studio-subcard:active {
 /* ---- 5. Cards ---------------------------------------------------------- */
 
 .dl-custom-inspector.dl-custom-sidebar .dl-card {
+  position: relative;
   min-width: 0;
   margin: 0;
   padding: 12px;
-  border: 1px solid var(--dl-insp-hairline);
-  border-radius: 14px;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.042) 0%, rgba(255, 255, 255, 0.016) 100%);
+  border: 1px solid var(--dl-studio-card-border);
+  border-radius: 16px;
+  background: var(--dl-studio-card-finish);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.045),
-    0 10px 20px -16px rgba(0, 0, 0, 0.9);
+    inset 0 1px 0 rgba(255, 255, 255, 0.11),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.025),
+    0 16px 36px -18px rgba(0, 0, 0, 0.95);
+  transition: border-color 200ms ease;
+}
+
+.dl-custom-inspector.dl-custom-sidebar .dl-card:hover {
+  border-color: rgba(255, 255, 255, 0.18);
 }
 
 .dl-custom-inspector.dl-custom-sidebar .dl-card-title {
@@ -1945,9 +2023,10 @@ a.dl-studio-subcard:active {
   min-width: 0;
   margin-top: 2px;
   padding: 10px;
-  border: 1px solid rgba(255, 255, 255, 0.055);
-  border-radius: 10px;
-  background: rgba(0, 0, 0, 0.26);
+  border: 1px solid var(--dl-studio-control-border);
+  border-radius: 12px;
+  background: var(--dl-studio-control-finish), rgba(0, 0, 0, 0.38);
+  box-shadow: var(--dl-studio-control-shadow);
 }
 
 /* ---- 8. Material preset tiles ------------------------------------------ */
@@ -1965,9 +2044,9 @@ a.dl-studio-subcard:active {
   height: 36px;
   min-width: 0;
   padding: 0 8px;
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 9px;
-  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid var(--dl-studio-control-border);
+  border-radius: 10px;
+  background: var(--dl-studio-control-finish);
   color: var(--dl-insp-ink-soft);
   font-family: inherit;
   font-size: 11px;
@@ -1975,7 +2054,7 @@ a.dl-studio-subcard:active {
   font-weight: 500;
   text-align: left;
   cursor: pointer;
-  box-shadow: none;
+  box-shadow: var(--dl-studio-control-shadow);
   transition: background-color 160ms ease, border-color 160ms ease, color 160ms ease;
 }
 
@@ -2051,6 +2130,47 @@ a.dl-studio-subcard:active {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
+.dl-custom-inspector.dl-custom-sidebar .dl-choice-grid[data-cols="4"] {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.dl-custom-inspector.dl-custom-sidebar .dl-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--dl-studio-control-border);
+  border-radius: 10px;
+  background: var(--dl-studio-control-finish);
+  box-shadow: var(--dl-studio-control-shadow);
+  color: var(--dl-insp-ink);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
+}
+
+.dl-custom-inspector.dl-custom-sidebar .dl-action-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.22);
+  color: #fff;
+}
+
+.dl-custom-inspector.dl-custom-sidebar .dl-action-btn[aria-pressed="true"] {
+  background: var(--dl-insp-ink);
+  border-color: var(--dl-insp-ink);
+  color: var(--dl-insp-ink-inverse);
+}
+
+.dl-custom-inspector.dl-custom-sidebar .dl-action-btn-danger:hover {
+  background: rgba(239, 68, 68, 0.12);
+  border-color: rgba(248, 113, 113, 0.35);
+  color: #fca5a5;
+}
+
 .dl-custom-inspector.dl-custom-sidebar .dl-choice {
   display: inline-flex;
   align-items: center;
@@ -2060,9 +2180,9 @@ a.dl-studio-subcard:active {
   min-width: 0;
   padding: 0 6px;
   overflow: hidden;
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--dl-studio-control-border);
+  border-radius: 9px;
+  background: var(--dl-studio-control-finish);
   color: var(--dl-insp-ink-soft);
   font-family: inherit;
   font-size: 11px;
@@ -2071,7 +2191,7 @@ a.dl-studio-subcard:active {
   white-space: nowrap;
   text-overflow: ellipsis;
   cursor: pointer;
-  box-shadow: none;
+  box-shadow: var(--dl-studio-control-shadow);
   transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
 }
 
@@ -2614,13 +2734,14 @@ a.dl-studio-subcard:active {
   min-width: 0;
   margin: 0;
   padding: 12px;
-  border: 1px solid var(--dl-insp-hairline);
+  border: 1px solid var(--dl-studio-card-border);
   border-top-width: 1px;
-  border-radius: 14px;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.042) 0%, rgba(255, 255, 255, 0.016) 100%);
+  border-radius: 16px;
+  background: var(--dl-studio-card-finish);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.045),
-    0 10px 20px -16px rgba(0, 0, 0, 0.9);
+    inset 0 1px 0 rgba(255, 255, 255, 0.11),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.025),
+    0 16px 36px -18px rgba(0, 0, 0, 0.95);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }

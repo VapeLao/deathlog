@@ -45,7 +45,6 @@ export type PaletteTabId =
   | "overview"
   | "badges"
   | "security"
-  | "interface"
   | "custom"
   | "music"
   | "socials";
@@ -118,23 +117,16 @@ export function CommandPaletteModal({
     {
       id: "security",
       title: t.settings,
-      desc: "Language, Discord bot verification, sessions, email & password.",
-      keywords: "settings language password email discord bot sessions",
+      desc: "Username, display name, language, Discord link, sessions, email & password.",
+      keywords: "settings username display name profile language password email discord bot sessions",
       icon: Settings,
-    },
-    {
-      id: "interface",
-      title: t.colorsGlass,
-      desc: "Edit profile identity, avatar, banner, bio, card layout, palette, glass, fonts, shaders, backgrounds, ambient FX, intro screen, and cursor.",
-      keywords:
-        "interface profile avatar bio banner layout card colors palette glass blur typography tilt shaders background video image gradient particles ambient fx intro screen cursor mouse effects snow stars rain sparkles embers matrix",
-      icon: Palette,
     },
     {
       id: "custom",
       title: "Custom",
-      desc: "Freeform canvas editor to drag, resize, group, and restyle profile elements manually.",
-      keywords: "custom canvas freeform drag resize move layout manual editor",
+      desc: "Visual profile editor for layout, avatar, banner, bio, colors, glass, fonts, shaders, backgrounds, ambient FX, intro screen, and cursor.",
+      keywords:
+        "custom canvas interface profile avatar bio banner layout card colors palette glass blur typography fonts tilt shaders background video image gradient particles ambient fx intro screen cursor mouse effects snow stars rain sparkles embers matrix freeform drag resize move editor",
       icon: Palette,
     },
     {

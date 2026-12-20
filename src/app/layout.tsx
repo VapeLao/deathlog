@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import { Analytics } from "@vercel/analytics/next";
 import {
   Inter,
   JetBrains_Mono,
@@ -64,7 +63,6 @@ export default function RootLayout({
     >
       <body className="min-h-screen bg-black text-[#f4f4f6] antialiased">
         {children}
-        <Analytics />
       </body>
     </html>
   );
